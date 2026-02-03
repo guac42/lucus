@@ -1,0 +1,311 @@
+#ifndef START_VULKANENGINE_H
+#define START_VULKANENGINE_H
+
+#define GLFW_INCLUDE_VULKAN
+#include <GLFW/glfw3.h>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "PerspectiveCamera.hpp"
+#include "ShapeUtils.hpp"
+
+constexpr uint32_t WIDTH = 800;
+constexpr uint32_t HEIGHT = 600;
+
+const std::string MODEL_PATH = "assets/models/suzanne.obj";
+
+// TODO: Decouple into multiple buffer objects
+/*struct UniformBufferObject {
+    // Object Matrices - Per object
+    alignas(16) glm::mat4 normalMatrix;
+    alignas(16) glm::mat4 model;
+
+    // Camera Matrices - Per Camera
+    alignas(16) glm::mat4 view;
+    alignas(16) glm::mat4 proj;
+    alignas(16) glm::vec3 camera;
+
+    // Light Properties - Per shader? global?
+    alignas(16) glm::vec3 lightDir;
+    alignas(16) glm::vec3 lightColor;
+
+    // Material Properties - Per object
+    alignas(16) glm::vec3 ambientColor;
+    alignas(16) glm::vec3 diffuseColor;
+    alignas(16) glm::vec3 specularColor;
+};*/
+
+struct alignas(64) GlobalBufferObject {
+    // Camera Matrices - Per Camera
+    alignas(16) glm::mat4 view;
+    alignas(16) glm::mat4 proj;
+    alignas(16) glm::vec3 camera;
+
+    // Light Properties - Per shader? global?
+    alignas(16) glm::vec3 lightDir;
+    alignas(16) glm::vec3 lightColor;
+};
+
+struct alignas(64) ObjectBufferObject {
+    // Object Matrices - Per object
+    glm::mat4 normalMatrix; alignas(16)
+    glm::mat4 model; alignas(16)
+
+    // Material Properties - Per object
+    glm::vec3 ambientColor; alignas(16)
+    glm::vec3 diffuseColor; alignas(16)
+    glm::vec3 specularColor;    // 12 bytes
+    float shininess;            // 4 bytes
+};
+
+class VulkanEngine {
+public:
+    explicit VulkanEngine(int width = WIDTH, int height = HEIGHT);
+
+    void run();
+
+private:
+    struct QueueFamilyIndices {
+        std::optional<uint32_t> graphicsFamily;
+        std::optional<uint32_t> presentFamily;
+
+        [[nodiscard]] bool isComplete() const;
+    };
+
+    struct SwapChainSupportDetails {
+        VkSurfaceCapabilitiesKHR capabilities;
+        std::vector<VkSurfaceFormatKHR> formats;
+        std::vector<VkPresentModeKHR> presentModes;
+    };
+
+    void initWindow();
+
+    void initVulkan();
+
+    void createInstance();
+
+    void setupDebugMessenger();
+
+    void createSurface();
+
+    void pickPhysicalDevice();
+
+    void createLogicalDevice();
+
+    void createSwapChain();
+
+    void createImageViews();
+
+    void createRenderPass();
+
+    void createDescriptorSetLayout();
+
+    void createGraphicsPipeline();
+
+    void createFramebuffers();
+
+    void createCommandPool();
+
+    void createDepthResources();
+
+    void createVertexBuffer(const std::vector<ShapeUtils::Vertex>& vertices, VkBuffer& vertexBuffer, VkDeviceMemory& vertexBufferMemory) const;
+
+    void createIndexBuffer(const std::vector<uint16_t>& indices, VkBuffer& indexBuffer, VkDeviceMemory& indexBufferMemory) const;
+
+    void createUniformBuffers();
+
+    void createDescriptorPool();
+
+    void createDescriptorSets();
+
+    void createCommandBuffers();
+
+    void createSyncObjects();
+
+    void cleanupSwapChain() const;
+
+    void recreateSwapChain();
+
+    static bool checkValidationLayerSupport();
+
+    static std::vector<const char*> getRequiredExtensions();
+
+    static void populateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& createInfo);
+
+    bool isDeviceSuitable(VkPhysicalDevice device) const;
+
+    static bool checkDeviceExtensionSupport(VkPhysicalDevice device);
+
+    QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device) const;
+
+    SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device) const;
+
+    static VkSurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats);
+
+    static VkPresentModeKHR chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes);
+
+    [[nodiscard]] VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) const;
+
+    VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features) const;
+
+    VkFormat findDepthFormat() const;
+
+    static bool hasStencilComponent(VkFormat format);
+
+    VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags) const;
+
+    void createImage(uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory) const;
+
+    static std::vector<char> readFile(const std::string& filename);
+
+    [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& code) const;
+
+    void recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex) const;
+
+    uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
+
+    void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory) const;
+
+    void copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size) const;
+
+    void setupScene();
+
+    void mainLoop();
+
+    void drawFrame();
+
+    void updateUniformBuffer(uint32_t currentImage) const;
+
+    void cleanup() const;
+
+    //***************************************************************************
+    // Event Handlers
+
+    /// \desc handle any key events inside the engine
+    /// \param key key as represented by GLFW_KEY_ macros
+    /// \param action key event action as represented by GLFW_ macros
+    void handleKeyEvent(int key, int action);
+
+    void handleMouseButtonEvent(int button, int action);
+
+    void handleCursorPositionEvent(glm::vec2 newPosition);
+
+    void handleScrollEvent(glm::vec2 offset);
+
+    void handleFramebufferResize() const;
+
+    //***************************************************************************
+    // GLFW Callback Functions
+
+    static void framebufferResizeCallback(GLFWwindow* window, int width, int height);
+
+    static void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
+
+    static void cursorCallback(GLFWwindow *window, double x, double y);
+
+    static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+
+    static void scrollCallback(GLFWwindow* window, double xoffset, double yoffset);
+
+    //***************************************************************************
+    // Window Members
+
+    GLFWwindow* window;
+
+    int windowWidth, windowHeight;
+
+    //***************************************************************************
+    // Graphics Members
+
+    VkInstance instance;
+    VkDebugUtilsMessengerEXT debugMessenger;
+    VkSurfaceKHR surface;
+
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkDevice device;
+
+    VkQueue graphicsQueue;
+    VkQueue presentQueue;
+
+    VkImage depthImage;
+    VkDeviceMemory depthImageMemory;
+    VkImageView depthImageView;
+
+    VkSwapchainKHR swapChain;
+    std::vector<VkImage> swapChainImages;
+    std::vector<VkImageView> swapChainImageViews;
+    std::vector<VkFramebuffer> swapChainFramebuffers;
+    VkFormat swapChainImageFormat;
+    VkExtent2D swapChainExtent;
+
+    VkRenderPass renderPass;
+    VkDescriptorSetLayout globalDescriptorSetLayout;
+    VkDescriptorSetLayout objectDescriptorSetLayout;
+    VkPipelineLayout pipelineLayout;
+    VkPipeline graphicsPipeline;
+
+    VkCommandPool commandPool;
+    std::vector<VkCommandBuffer> commandBuffers;
+
+    uint32_t currentFrame = 0;
+    std::vector<VkSemaphore> imageAvailableSemaphores;
+    std::vector<VkSemaphore> renderFinishedSemaphores;
+    std::vector<VkFence> inFlightFences;
+
+    bool framebufferResized = false;
+
+    // Model data buffers
+    VkBuffer modelVertexBuffer;
+    VkDeviceMemory modelVertexBufferMemory;
+    VkBuffer modelIndexBuffer;
+    VkDeviceMemory modelIndexBufferMemory;
+
+    // Plane data buffers
+    VkBuffer planeVertexBuffer;
+    VkDeviceMemory planeVertexBufferMemory;
+    VkBuffer planeIndexBuffer;
+    VkDeviceMemory planeIndexBufferMemory;
+
+    std::vector<VkBuffer> globalBuffers;
+    std::vector<VkDeviceMemory> globalBuffersMemory;
+    std::vector<void*> globalBuffersMapped;
+
+    std::vector<VkBuffer> objectBuffers;
+    std::vector<VkDeviceMemory> objectBuffersMemory;
+    std::vector<void*> objectBuffersMapped;
+
+    VkDescriptorPool descriptorPool;
+    std::vector<VkDescriptorSet> globalDescriptorSets;
+    std::vector<VkDescriptorSet> objectDescriptorSets;
+
+    //***************************************************************************
+    // Scene Members
+
+    ShapeUtils::ShapeData modelData;
+
+    //***************************************************************************
+    // Camera Members
+
+    PerspectiveCamera* camera;
+
+    static constexpr float MOUSE_SENSITIVITY = 0.005f;
+    static constexpr float ZOOM_SENSITIVITY = 1.0f;
+
+    //***************************************************************************
+    // Input State Members
+
+    static constexpr uint NUM_KEYS = GLFW_KEY_LAST;
+    bool keys[NUM_KEYS] = {false};
+
+    static constexpr uint NUM_MOUSE_BUTTONS = GLFW_MOUSE_BUTTON_LAST;
+    int mouseButtons[NUM_MOUSE_BUTTONS] = {0};
+
+    glm::vec2 mousePosition;
+};
+
+
+#endif //START_VULKANENGINE_H
