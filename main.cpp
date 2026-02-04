@@ -8,6 +8,8 @@
 int main() {
     VulkanEngine engine;
 
+    spdlog::set_pattern("[%H:%M:%S.%e] [%n] [%^%l%$] %v");
+
     try {
         engine.run();
     } catch (const std::exception& e) {
