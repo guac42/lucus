@@ -191,6 +191,7 @@ void VulkanEngine::createInstance() {
     std::vector<VkExtensionProperties> availableExtensions(extensionCount);
     vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, availableExtensions.data());
 
+    // Print a list of all available extensions
     VulkanEngineUtils::printAvailableExtensions(availableExtensions);
 
     // Get required extensions
@@ -198,6 +199,7 @@ void VulkanEngine::createInstance() {
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
 
+    // Print a list of the enabled extensions
     VulkanEngineUtils::printEnabledExtensions(extensions);
 
     VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
@@ -205,8 +207,8 @@ void VulkanEngine::createInstance() {
         createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
         createInfo.ppEnabledLayerNames = validationLayers.data();
 
+        // Initialize the logger for validation layer
         VulkanEngineUtils::initValidationLogger();
-        VulkanEngineUtils::validationLogger()->set_level(spdlog::level::debug);
 
         populateDebugMessengerCreateInfo(debugCreateInfo);
         createInfo.pNext = (VkDebugUtilsMessengerCreateInfoEXT *) &debugCreateInfo;
@@ -299,6 +301,7 @@ void VulkanEngine::pickPhysicalDevice() {
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
 
+    // Print a list of available devices with some info
     VulkanEngineUtils::printDevicesAndInfo(devices);
 
     for (const auto &device: devices) {
@@ -312,6 +315,7 @@ void VulkanEngine::pickPhysicalDevice() {
         throw std::runtime_error("failed to find a suitable GPU!");
     }
 
+    // Print a complete list of limits for the selected device
     VulkanEngineUtils::printSelectedDeviceAndLimits(physicalDevice);
 }
 
