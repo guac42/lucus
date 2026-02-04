@@ -16,7 +16,7 @@
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
 
-const std::string MODEL_PATH = "assets/models/suzanne.obj";
+const std::string MODEL_PATH = "assets/models/torus.obj";
 
 // TODO: Decouple into multiple buffer objects
 /*struct UniformBufferObject {

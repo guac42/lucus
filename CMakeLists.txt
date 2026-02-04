@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
 include(ExternalProject)
-project(start)
+project(VulkanEngine)
 
 set(CMAKE_CXX_STANDARD 20)
 set(STAGING_DIR "${CMAKE_BINARY_DIR}/staging")

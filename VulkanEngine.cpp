@@ -128,7 +128,7 @@ void VulkanEngine::initWindow() {
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
-    window = glfwCreateWindow(windowWidth, windowHeight, "Vulkan", nullptr, nullptr);
+    window = glfwCreateWindow(windowWidth, windowHeight, "VulkanEngine", nullptr, nullptr);
     glfwSetWindowUserPointer(window, this);
     glfwSetFramebufferSizeCallback(window, framebufferResizeCallback);
     glfwSetKeyCallback(window, keyCallback);
