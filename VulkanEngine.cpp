@@ -7,14 +7,16 @@
 #include <set>
 #include <stdexcept>
 #include <vector>
+#include <chrono>
 
 #define GLM_FORCE_RADIANS
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-#include <chrono>
+#include "spdlog/spdlog.h"
 
 #include "ArcBallCamera.h"
+#include "VulkanEngineUtils.hpp"
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
@@ -44,33 +46,14 @@ constexpr bool enableValidationLayers = false;
 constexpr bool enableValidationLayers = true;
 #endif
 
-static const char *messageSeverityToString(const VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity) {
-    switch (messageSeverity) {
-        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT: return "TRACE";
-        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT: return "INFO";
-        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT: return "WARNING";
-        case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT: return "ERROR";
-        default: return "UNKNOWN";
-    }
-}
 
-static const char *deviceTypeToString(const VkPhysicalDeviceType deviceType) {
-    switch (deviceType) {
-        case VK_PHYSICAL_DEVICE_TYPE_OTHER: return "Other";
-        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "Integrated GPU";
-        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "Discrete GPU";
-        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "Virtual GPU";
-        case VK_PHYSICAL_DEVICE_TYPE_CPU: return "CPU";
-        default: return "Unknown";
-    }
-}
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
     VkDebugUtilsMessageTypeFlagsEXT messageType,
     const VkDebugUtilsMessengerCallbackDataEXT *pCallbackData,
     void *pUserData) {
-    fprintf(stderr, "[%s VALIDATION_LAYER]: %s\n", messageSeverityToString(messageSeverity), pCallbackData->pMessage);
+    VulkanEngineUtils::validationLogger()->log(messageSeverityToLoggerLevel(messageSeverity), pCallbackData->pMessage);
 
     return VK_FALSE;
 }
@@ -125,6 +108,8 @@ VulkanEngine::VulkanEngine(const int width, const int height)
       descriptorPool(nullptr), camera(nullptr) {}
 
 void VulkanEngine::run() {
+    VulkanEngineUtils::initLogger();
+
     setupScene();
     initWindow();
     initVulkan();
@@ -206,31 +191,22 @@ void VulkanEngine::createInstance() {
     std::vector<VkExtensionProperties> availableExtensions(extensionCount);
     vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, availableExtensions.data());
 
-    printf("[INFO]: /-------------------------------------------\\\n");
-    printf("[INFO]: | Vulkan Available Extensions (%02d)          |\n", extensionCount);
-    printf("[INFO]: |-------------------------------------------|\n");
-    for (const auto &extension: availableExtensions) {
-        printf("[INFO]: |   %-39s |\n", extension.extensionName);
-    }
-    printf("[INFO]: \\-------------------------------------------/\n");
+    VulkanEngineUtils::printAvailableExtensions(availableExtensions);
 
     // Get required extensions
     const auto extensions = getRequiredExtensions();
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
 
-    printf("[INFO]: /-------------------------------------------\\\n");
-    printf("[INFO]: | Enabled Extensions (%02lu)                   |\n", extensions.size());
-    printf("[INFO]: |-------------------------------------------|\n");
-    for (const auto extension: extensions) {
-        printf("[INFO]: |   %-39s |\n", extension);
-    }
-    printf("[INFO]: \\-------------------------------------------/\n");
+    VulkanEngineUtils::printEnabledExtensions(extensions);
 
     VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
     if (enableValidationLayers) {
         createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
         createInfo.ppEnabledLayerNames = validationLayers.data();
+
+        VulkanEngineUtils::initValidationLogger();
+        VulkanEngineUtils::validationLogger()->set_level(spdlog::level::debug);
 
         populateDebugMessengerCreateInfo(debugCreateInfo);
         createInfo.pNext = (VkDebugUtilsMessengerCreateInfoEXT *) &debugCreateInfo;
@@ -323,21 +299,7 @@ void VulkanEngine::pickPhysicalDevice() {
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
 
-    printf("[INFO]: /-------------------------------------------\\\n");
-    printf("[INFO]: | Physical Devices (%02d)                     |\n", deviceCount);
-    printf("[INFO]: |-------------------------------------------|\n");
-    for (const auto &device: devices) {
-        VkPhysicalDeviceProperties deviceProperties;
-        vkGetPhysicalDeviceProperties(device, &deviceProperties);
-
-        printf("[INFO]: |   %-39s |\n", deviceProperties.deviceName);
-        printf("[INFO]: |    Type: %32s |\n", deviceTypeToString(deviceProperties.deviceType));
-        printf("[INFO]: |    ID: %34d |\n", deviceProperties.deviceID);
-        printf("[INFO]: |    API Version: %23d.%1d |\n", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
-               VK_API_VERSION_MINOR(deviceProperties.apiVersion));
-        printf("[INFO]: |    Driver Version: %22d |\n", deviceProperties.apiVersion);
-    }
-    printf("[INFO]: \\-------------------------------------------/\n");
+    VulkanEngineUtils::printDevicesAndInfo(devices);
 
     for (const auto &device: devices) {
         if (isDeviceSuitable(device)) {
@@ -349,6 +311,8 @@ void VulkanEngine::pickPhysicalDevice() {
     if (physicalDevice == VK_NULL_HANDLE) {
         throw std::runtime_error("failed to find a suitable GPU!");
     }
+
+    VulkanEngineUtils::printSelectedDeviceAndLimits(physicalDevice);
 }
 
 void VulkanEngine::createLogicalDevice() {
