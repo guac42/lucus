@@ -8,6 +8,10 @@
 int main() {
     VulkanEngine engine;
 
+    #ifndef NDEBUG
+    spdlog::set_level(spdlog::level::debug);
+    #endif
+
     spdlog::set_pattern("[%H:%M:%S.%e] [%n] [%^%l%$] %v");
 
     try {

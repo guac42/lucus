@@ -18,27 +18,6 @@ constexpr uint32_t HEIGHT = 600;
 
 const std::string MODEL_PATH = "assets/models/torus.obj";
 
-// TODO: Decouple into multiple buffer objects
-/*struct UniformBufferObject {
-    // Object Matrices - Per object
-    alignas(16) glm::mat4 normalMatrix;
-    alignas(16) glm::mat4 model;
-
-    // Camera Matrices - Per Camera
-    alignas(16) glm::mat4 view;
-    alignas(16) glm::mat4 proj;
-    alignas(16) glm::vec3 camera;
-
-    // Light Properties - Per shader? global?
-    alignas(16) glm::vec3 lightDir;
-    alignas(16) glm::vec3 lightColor;
-
-    // Material Properties - Per object
-    alignas(16) glm::vec3 ambientColor;
-    alignas(16) glm::vec3 diffuseColor;
-    alignas(16) glm::vec3 specularColor;
-};*/
-
 struct alignas(64) GlobalBufferObject {
     // Camera Matrices - Per Camera
     alignas(16) glm::mat4 view;
@@ -50,16 +29,22 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::vec3 lightColor;
 };
 
-struct alignas(64) ObjectBufferObject {
+struct alignas(64) PhongObjectBufferObject {
     // Object Matrices - Per object
-    glm::mat4 normalMatrix; alignas(16)
-    glm::mat4 model; alignas(16)
+    alignas(16) glm::mat4 normalMatrix;
+    alignas(16) glm::mat4 model;
 
     // Material Properties - Per object
-    glm::vec3 ambientColor; alignas(16)
-    glm::vec3 diffuseColor; alignas(16)
-    glm::vec3 specularColor;    // 12 bytes
-    float shininess;            // 4 bytes
+    alignas(16) glm::vec3 ambientColor;
+    alignas(16) glm::vec3 diffuseColor;
+    alignas(16) glm::vec3 specularColor;    // 12 bytes
+                float shininess;            // 4 bytes
+};
+
+struct alignas(64) TexturedObjectBufferObject {
+    // Object Matrices - Per object
+    alignas(16) glm::mat4 normalMatrix;
+    alignas(16) glm::mat4 model;
 };
 
 class VulkanEngine {
@@ -104,11 +89,19 @@ private:
 
     void createDescriptorSetLayout();
 
-    void createGraphicsPipeline();
+    void createPhongGraphicsPipeline();
+
+    void createTexturedGraphicsPipeline();
 
     void createFramebuffers();
 
     void createCommandPool();
+
+    void createTextureImage();
+
+    void createTextureImageView();
+
+    void createTextureSampler();
 
     void createDepthResources();
 
@@ -160,6 +153,8 @@ private:
 
     void createImage(uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory) const;
 
+    void transitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout) const;
+
     static std::vector<char> readFile(const std::string& filename);
 
     [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& code) const;
@@ -171,6 +166,12 @@ private:
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory) const;
 
     void copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size) const;
+
+    void copyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const;
+
+    VkCommandBuffer beginSingleTimeCommands() const;
+
+    void endSingleTimeCommands(VkCommandBuffer commandBuffer) const;
 
     void setupScene();
 
@@ -226,6 +227,7 @@ private:
     VkSurfaceKHR surface;
 
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkPhysicalDeviceProperties physicalDeviceProperties;
     VkDevice device;
 
     VkQueue graphicsQueue;
@@ -244,9 +246,14 @@ private:
 
     VkRenderPass renderPass;
     VkDescriptorSetLayout globalDescriptorSetLayout;
-    VkDescriptorSetLayout objectDescriptorSetLayout;
-    VkPipelineLayout pipelineLayout;
-    VkPipeline graphicsPipeline;
+
+    VkDescriptorSetLayout phongObjectDescriptorSetLayout;
+    VkPipelineLayout phongPipelineLayout;
+    VkPipeline phongPipeline;
+
+    VkDescriptorSetLayout texturedObjectDescriptorSetLayout;
+    VkPipelineLayout texturedPipelineLayout;
+    VkPipeline texturedPipeline;
 
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
@@ -270,17 +277,28 @@ private:
     VkBuffer planeIndexBuffer;
     VkDeviceMemory planeIndexBufferMemory;
 
+    // Plane texture
+    VkImage textureImage;
+    VkDeviceMemory textureImageMemory;
+    VkImageView textureImageView;
+    VkSampler textureSampler;
+
     std::vector<VkBuffer> globalBuffers;
     std::vector<VkDeviceMemory> globalBuffersMemory;
     std::vector<void*> globalBuffersMapped;
 
-    std::vector<VkBuffer> objectBuffers;
-    std::vector<VkDeviceMemory> objectBuffersMemory;
-    std::vector<void*> objectBuffersMapped;
+    std::vector<VkBuffer> phongObjectBuffers;
+    std::vector<VkDeviceMemory> phongObjectBuffersMemory;
+    std::vector<void*> phongObjectBuffersMapped;
+
+    std::vector<VkBuffer> texturedObjectBuffers;
+    std::vector<VkDeviceMemory> texturedObjectBuffersMemory;
+    std::vector<void*> texturedObjectBuffersMapped;
 
     VkDescriptorPool descriptorPool;
     std::vector<VkDescriptorSet> globalDescriptorSets;
-    std::vector<VkDescriptorSet> objectDescriptorSets;
+    std::vector<VkDescriptorSet> phongObjectDescriptorSets;
+    std::vector<VkDescriptorSet> texturedObjectDescriptorSets;
 
     //***************************************************************************
     // Scene Members

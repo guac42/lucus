@@ -23,8 +23,9 @@ namespace VulkanEngineUtils {
 
     void printAvailableExtensions(const std::vector<VkExtensionProperties>& extensions);
     void printEnabledExtensions(const std::vector<const char*>& extensionNames);
-    void printDevicesAndInfo(const std::vector<VkPhysicalDevice>& devices);
-    void printSelectedDeviceAndLimits(VkPhysicalDevice physicalDevice);
+    void printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices);
+    void printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties);
+    void printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties);
 };
 
 static constexpr const char* deviceTypeToString(const VkPhysicalDeviceType deviceType) {
@@ -65,53 +66,63 @@ inline std::shared_ptr<spdlog::logger> VulkanEngineUtils::validationLogger() {
 }
 
 inline void VulkanEngineUtils::printAvailableExtensions(const std::vector<VkExtensionProperties>& extensions) {
-    _logger->info("/-------------------------------------------\\");
-    _logger->info("| Vulkan Available Extensions ({: >2})          |", extensions.size());
-    _logger->info("|-------------------------------------------|");
+    _logger->debug("/-------------------------------------------\\");
+    _logger->debug("| Vulkan Available Extensions ({: >2})          |", extensions.size());
+    _logger->debug("|-------------------------------------------|");
     for (const auto &extension : extensions) {
-        _logger->info("|   {:<39} |", extension.extensionName);
+        _logger->debug("|   {:<39} |", extension.extensionName);
     }
-    _logger->info("\\-------------------------------------------/");
+    _logger->debug("\\-------------------------------------------/");
 }
 
 inline void VulkanEngineUtils::printEnabledExtensions(const std::vector<const char*>& extensionNames) {
-    _logger->info("/-------------------------------------------\\");
-    _logger->info("| Enabled Extensions ({: >2})                   |", extensionNames.size());
-    _logger->info("|-------------------------------------------|");
+    _logger->debug("/-------------------------------------------\\");
+    _logger->debug("| Enabled Extensions ({: >2})                   |", extensionNames.size());
+    _logger->debug("|-------------------------------------------|");
     for (const auto extension : extensionNames) {
-        _logger->info("|   {:<39} |", extension);
+        _logger->debug("|   {:<39} |", extension);
     }
-    _logger->info("\\-------------------------------------------/");
+    _logger->debug("\\-------------------------------------------/");
 }
 
-inline void VulkanEngineUtils::printDevicesAndInfo(const std::vector<VkPhysicalDevice>& devices) {
-    _logger->info("/-------------------------------------------\\");
-    _logger->info("| Physical Devices ({: >2})                     |", devices.size());
-    _logger->info("|-------------------------------------------|");
+inline void VulkanEngineUtils::printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices) {
+    _logger->debug("/-------------------------------------------\\");
+    _logger->debug("| Physical Devices ({: >2})                     |", devices.size());
+    _logger->debug("|-------------------------------------------|");
     for (const auto &device: devices) {
         VkPhysicalDeviceProperties deviceProperties;
         vkGetPhysicalDeviceProperties(device, &deviceProperties);
 
-        _logger->info("| {:<41} |", deviceProperties.deviceName);
-        _logger->info("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
-        _logger->info("|    ID: {:>34} |", deviceProperties.deviceID);
-        _logger->info("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
+        _logger->debug("| {:<41} |", deviceProperties.deviceName);
+        _logger->debug("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
+        _logger->debug("|    ID: {:>34} |", deviceProperties.deviceID);
+        _logger->debug("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
                VK_API_VERSION_MINOR(deviceProperties.apiVersion));
-        _logger->info("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
+        _logger->debug("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
     }
+    _logger->debug("\\-------------------------------------------/");
+}
+
+inline void VulkanEngineUtils::printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties) {
+    _logger->info("/-------------------------------------------\\");
+    _logger->info("| Selected Device ({:4})                    |", deviceProperties.deviceID);
+    _logger->info("|-------------------------------------------|");
+    _logger->info("| {:<41} |", deviceProperties.deviceName);
+    _logger->info("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
+    _logger->info("|    ID: {:>34} |", deviceProperties.deviceID);
+    _logger->info("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
+           VK_API_VERSION_MINOR(deviceProperties.apiVersion));
+    _logger->info("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
     _logger->info("\\-------------------------------------------/");
 }
 
-inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevice physicalDevice) {
-    VkPhysicalDeviceProperties deviceProperties;
-    vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
+inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties) {
+#define PRINT_LIMIT(name, value) _logger->debug("| {0}{1:>{2}} |", name, deviceProperties.limits.value, 51-sizeof(name));
 
-#define PRINT_LIMIT(name, value) _logger->info("| {0}{1:>{2}} |", name, deviceProperties.limits.value, 51-sizeof(name));
-
-    _logger->info("/----------------------------------------------------\\");
-    _logger->info("| Selected Device ({:4})                             |", deviceProperties.deviceID);
-    _logger->info("| {:<50} |", deviceProperties.deviceName);
-    _logger->info("|----------------------------------------------------|");
+    _logger->debug("/----------------------------------------------------\\");
+    _logger->debug("| Device Limits ({:4})                               |", deviceProperties.deviceID);
+    _logger->debug("| {:<50} |", deviceProperties.deviceName);
+    _logger->debug("|----------------------------------------------------|");
     PRINT_LIMIT("maxImageDimension1D", maxImageDimension1D)
     PRINT_LIMIT("maxImageDimension2D", maxImageDimension2D)
     PRINT_LIMIT("maxImageDimension3D", maxImageDimension3D)
@@ -164,7 +175,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
     PRINT_LIMIT("maxFragmentDualSrcAttachments", maxFragmentDualSrcAttachments)
     PRINT_LIMIT("maxFragmentCombinedOutputResources", maxFragmentCombinedOutputResources)
     PRINT_LIMIT("maxComputeSharedMemorySize", maxComputeSharedMemorySize)
-    _logger->info(
+    _logger->debug(
         "| {0}{1:>{2}} |",
         "maxComputeWorkGroupCount",
         spdlog::fmt_lib::format(
@@ -176,7 +187,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
         51-sizeof("maxComputeWorkGroupCount")
     );
     PRINT_LIMIT("maxComputeWorkGroupInvocations", maxComputeWorkGroupInvocations)
-    _logger->info(
+    _logger->debug(
         "| {0}{1:>{2}} |",
         "maxComputeWorkGroupSize",
         spdlog::fmt_lib::format(
@@ -195,7 +206,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
     PRINT_LIMIT("maxSamplerLodBias", maxSamplerLodBias)
     PRINT_LIMIT("maxSamplerAnisotropy", maxSamplerAnisotropy)
     PRINT_LIMIT("maxViewports", maxViewports)
-    _logger->info(
+    _logger->debug(
         "| {0}{1:>{2}} |",
         "maxViewportDimensions",
         spdlog::fmt_lib::format(
@@ -205,7 +216,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
         ),
         51-sizeof("maxViewportDimensions")
         );
-    _logger->info(
+    _logger->debug(
         "| {0}{1:>{2}} |",
         "viewportBoundsRange",
         spdlog::fmt_lib::format(
@@ -247,7 +258,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
     PRINT_LIMIT("maxCullDistances", maxCullDistances)
     PRINT_LIMIT("maxCombinedClipAndCullDistances", maxCombinedClipAndCullDistances)
     PRINT_LIMIT("discreteQueuePriorities", discreteQueuePriorities)
-    _logger->info(
+    _logger->debug(
         "| {0}{1:>{2}} |",
         "pointSizeRange",
         spdlog::fmt_lib::format(
@@ -257,7 +268,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
         ),
         51-sizeof("pointSizeRange")
     );
-    _logger->info(
+    _logger->debug(
         "| {0}{1:>{2}} |",
         "lineWidthRange",
         spdlog::fmt_lib::format(
@@ -274,7 +285,7 @@ inline void VulkanEngineUtils::printSelectedDeviceAndLimits(const VkPhysicalDevi
     PRINT_LIMIT("optimalBufferCopyOffsetAlignment", optimalBufferCopyOffsetAlignment)
     PRINT_LIMIT("optimalBufferCopyRowPitchAlignment", optimalBufferCopyRowPitchAlignment)
     PRINT_LIMIT("nonCoherentAtomSize", nonCoherentAtomSize)
-    _logger->info("\\----------------------------------------------------/");
+    _logger->debug("\\----------------------------------------------------/");
 
 #undef PRINT_LIMIT
 }

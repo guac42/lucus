@@ -1,22 +1,6 @@
 #version 450
 
 // ***** FRAGMENT SHADER UNIFORMS *****
-/*layout(binding = 0) uniform UniformBufferObject {
-    mat4 normalMatrix;
-    mat4 model;
-
-    mat4 view;
-    mat4 proj;
-    vec3 camera;
-
-    vec3 lightDir;
-    vec3 lightColor;
-
-    vec3 ambientColor;
-    vec3 diffuseColor;
-    vec3 specularColor;
-} ubo;*/
-
 layout(set = 0, binding = 0) uniform GlobalUniforms {
     mat4 view;
     mat4 proj;
@@ -26,7 +10,7 @@ layout(set = 0, binding = 0) uniform GlobalUniforms {
     vec3 lightColor;
 } globals;
 
-layout(set = 1, binding = 0) uniform ObjectUniforms {
+layout(set = 1, binding = 0) uniform PhongObjectUniforms {
     mat4 normalMatrix;
     mat4 model;
 
