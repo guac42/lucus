@@ -122,9 +122,9 @@ private:
 
     void createCommandPool();
 
-    void createTextureImage();
+    void createTextureImages();
 
-    void createTextureImageView();
+    void createTextureImageViews();
 
     void createTextureSampler();
 
@@ -174,11 +174,13 @@ private:
 
     static bool hasStencilComponent(VkFormat format);
 
+    void createTextureImage(const std::string& filename, VkImage& image, VkDeviceMemory& imageMemory, VkFormat format) const;
+
     VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags) const;
 
     void createImage(uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory) const;
 
-    void transitionImageLayout(VkImage image, VkFormat format, VkImageLayout oldLayout, VkImageLayout newLayout) const;
+    void transitionImageLayout(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const;
 
     static std::vector<char> readFile(const std::string& filename);
 
@@ -305,9 +307,14 @@ private:
     VkDeviceMemory planeIndexBufferMemory;
 
     // Plane texture
-    VkImage textureImage;
-    VkDeviceMemory textureImageMemory;
-    VkImageView textureImageView;
+    VkImage textureAlbedo;
+    VkDeviceMemory textureAlbedoMemory;
+    VkImageView textureAlbedoView;
+
+    VkImage textureNormal;
+    VkDeviceMemory textureNormalMemory;
+    VkImageView textureNormalView;
+
     VkSampler textureSampler;
 
     VkDescriptorPool descriptorPool;

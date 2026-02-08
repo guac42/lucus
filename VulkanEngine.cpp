@@ -156,8 +156,8 @@ void VulkanEngine::initVulkan() {
     createTexturedGraphicsPipeline();
     handleFramebufferResize();
     createCommandPool();
-    createTextureImage();
-    createTextureImageView();
+    createTextureImages();
+    createTextureImageViews();
     createTextureSampler();
     createDepthResources();
     createFramebuffers();
@@ -544,7 +544,7 @@ void VulkanEngine::createDescriptorSetLayout() {
         .pImmutableSamplers = nullptr // Optional
     };
 
-    VkDescriptorSetLayoutBinding texturedObjectSamplerLayoutBinding{
+    VkDescriptorSetLayoutBinding texturedObjectAlbedoLayoutBinding{
         .binding = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .descriptorCount = 1,
@@ -552,7 +552,15 @@ void VulkanEngine::createDescriptorSetLayout() {
         .pImmutableSamplers = nullptr // Optional
     };
 
-    std::array texturedObjectLayoutBindings{texturedObjectUboLayoutBinding, texturedObjectSamplerLayoutBinding};
+    VkDescriptorSetLayoutBinding texturedObjectNormalLayoutBinding{
+        .binding = 2,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        .pImmutableSamplers = nullptr // Optional
+    };
+
+    std::array texturedObjectLayoutBindings{texturedObjectUboLayoutBinding, texturedObjectAlbedoLayoutBinding, texturedObjectNormalLayoutBinding};
     VkDescriptorSetLayoutCreateInfo texturedObjectLayoutBinding{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .bindingCount = static_cast<uint32_t>(texturedObjectLayoutBindings.size()),
@@ -917,48 +925,14 @@ void VulkanEngine::createCommandPool() {
     }
 }
 
-void VulkanEngine::createTextureImage() {
-    int texWidth, texHeight, texChannels;
-    stbi_set_flip_vertically_on_load(true);
-    stbi_uc* pixels = stbi_load("assets/materials/Rock_CliffVolcanic/albedo.png", &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);
-    VkDeviceSize imageSize = texWidth * texHeight * 4;
-
-    if (!pixels) {
-        throw std::runtime_error("failed to load texture image!");
-    }
-
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingBufferMemory;
-    createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer, stagingBufferMemory);
-
-    void* data;
-    vkMapMemory(device, stagingBufferMemory, 0, imageSize, 0, &data);
-    memcpy(data, pixels, static_cast<size_t>(imageSize));
-    vkUnmapMemory(device, stagingBufferMemory);
-
-    stbi_image_free(pixels);
-
-    createImage(
-        texWidth,
-        texHeight,
-        VK_FORMAT_R8G8B8A8_SRGB,
-        VK_IMAGE_TILING_OPTIMAL,
-        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        textureImage,
-        textureImageMemory
-    );
-
-    transitionImageLayout(textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    copyBufferToImage(stagingBuffer, textureImage, static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight));
-    transitionImageLayout(textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-    vkDestroyBuffer(device, stagingBuffer, nullptr);
-    vkFreeMemory(device, stagingBufferMemory, nullptr);
+void VulkanEngine::createTextureImages() {
+    createTextureImage("assets/materials/Rock_CliffVolcanic/albedo.png", textureAlbedo, textureAlbedoMemory, VK_FORMAT_R8G8B8A8_SRGB);
+    createTextureImage("assets/materials/Rock_CliffVolcanic/normal.png", textureNormal, textureNormalMemory, VK_FORMAT_R8G8B8A8_SRGB);
 }
 
-void VulkanEngine::createTextureImageView() {
-    textureImageView = createImageView(textureImage, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT);
+void VulkanEngine::createTextureImageViews() {
+    textureAlbedoView = createImageView(textureAlbedo, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT);
+    textureNormalView = createImageView(textureNormal, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
 void VulkanEngine::createTextureSampler() {
@@ -1173,13 +1147,19 @@ void VulkanEngine::createDescriptorSets() {
                 .range = sizeof(TexturedObjectBufferObject)
             };
 
-            VkDescriptorImageInfo imageInfo{
+            VkDescriptorImageInfo albedoInfo{
                 .sampler = textureSampler,
-                .imageView = textureImageView,
+                .imageView = textureAlbedoView,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             };
 
-            std::array<VkWriteDescriptorSet, 2> descriptorWrites{};
+            VkDescriptorImageInfo normalInfo{
+                .sampler = textureSampler,
+                .imageView = textureNormalView,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            };
+
+            std::array<VkWriteDescriptorSet, 3> descriptorWrites{};
 
             descriptorWrites[0] = {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -1200,7 +1180,19 @@ void VulkanEngine::createDescriptorSets() {
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .pImageInfo = &imageInfo,
+                .pImageInfo = &albedoInfo,
+                .pBufferInfo = nullptr, // Optional
+                .pTexelBufferView = nullptr // Optional
+            };
+
+            descriptorWrites[2] = {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = frame.texturedObjectDescriptorSet,
+                .dstBinding = 2,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &normalInfo,
                 .pBufferInfo = nullptr, // Optional
                 .pTexelBufferView = nullptr // Optional
             };
@@ -1427,6 +1419,46 @@ bool VulkanEngine::hasStencilComponent(const VkFormat format) {
     return format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
+void VulkanEngine::createTextureImage(const std::string& filename, VkImage& image, VkDeviceMemory& imageMemory, VkFormat format) const {
+    int texWidth, texHeight, texChannels;
+    // stbi_set_flip_vertically_on_load(true);
+    stbi_uc* pixels = stbi_load(filename.c_str(), &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);
+    VkDeviceSize imageSize = texWidth * texHeight * 4;
+
+    if (!pixels) {
+        throw std::runtime_error("failed to load texture image!");
+    }
+
+    VkBuffer stagingBuffer;
+    VkDeviceMemory stagingBufferMemory;
+    createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer, stagingBufferMemory);
+
+    void* data;
+    vkMapMemory(device, stagingBufferMemory, 0, imageSize, 0, &data);
+    memcpy(data, pixels, static_cast<size_t>(imageSize));
+    vkUnmapMemory(device, stagingBufferMemory);
+
+    stbi_image_free(pixels);
+
+    createImage(
+        texWidth,
+        texHeight,
+        format,
+        VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        image,
+        imageMemory
+    );
+
+    transitionImageLayout(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    copyBufferToImage(stagingBuffer, image, static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight));
+    transitionImageLayout(image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    vkDestroyBuffer(device, stagingBuffer, nullptr);
+    vkFreeMemory(device, stagingBufferMemory, nullptr);
+}
+
 VkImageView VulkanEngine::createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags) const {
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -1483,7 +1515,7 @@ void VulkanEngine::createImage(uint32_t width, uint32_t height, VkFormat format,
     vkBindImageMemory(device, image, imageMemory, 0);
 }
 
-void VulkanEngine::transitionImageLayout(VkImage image, VkFormat format, const VkImageLayout oldLayout, const VkImageLayout newLayout) const {
+void VulkanEngine::transitionImageLayout(VkImage image, const VkImageLayout oldLayout, const VkImageLayout newLayout) const {
     VkCommandBuffer commandBuffer = beginSingleTimeCommands();
 
     VkImageMemoryBarrier barrier{
@@ -1972,9 +2004,14 @@ void VulkanEngine::cleanup() const {
 
     // Destroy plane texture
     vkDestroySampler(device, textureSampler, nullptr);
-    vkDestroyImageView(device, textureImageView, nullptr);
-    vkDestroyImage(device, textureImage, nullptr);
-    vkFreeMemory(device, textureImageMemory, nullptr);
+
+    vkDestroyImageView(device, textureNormalView, nullptr);
+    vkDestroyImage(device, textureNormal, nullptr);
+    vkFreeMemory(device, textureNormalMemory, nullptr);
+
+    vkDestroyImageView(device, textureAlbedoView, nullptr);
+    vkDestroyImage(device, textureAlbedo, nullptr);
+    vkFreeMemory(device, textureAlbedoMemory, nullptr);
 
     // Destroy model buffers
     vkDestroyBuffer(device, modelIndexBuffer, nullptr);
