@@ -16,6 +16,8 @@
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
 
+constexpr int MAX_FRAMES_IN_FLIGHT = 2;
+
 const std::string MODEL_PATH = "assets/models/torus.obj";
 
 struct alignas(64) GlobalBufferObject {
@@ -65,6 +67,29 @@ private:
         VkSurfaceCapabilitiesKHR capabilities;
         std::vector<VkSurfaceFormatKHR> formats;
         std::vector<VkPresentModeKHR> presentModes;
+    };
+
+    struct FrameData {
+        VkSemaphore imageAvailableSemaphore;
+        VkFence inFlightFence;
+
+        VkCommandBuffer commandBuffer;
+
+        VkBuffer globalBuffer;
+        VkDeviceMemory globalBufferMemory;
+        void* globalBufferMapped;
+        
+        VkBuffer phongObjectBuffer;
+        VkDeviceMemory phongObjectBufferMemory;
+        void* phongObjectBufferMapped;
+        
+        VkBuffer texturedObjectBuffer;
+        VkDeviceMemory texturedObjectBufferMemory;
+        void* texturedObjectBufferMapped;
+
+        VkDescriptorSet globalDescriptorSet;
+        VkDescriptorSet phongObjectDescriptorSet;
+        VkDescriptorSet texturedObjectDescriptorSet;
     };
 
     void initWindow();
@@ -143,9 +168,9 @@ private:
 
     [[nodiscard]] VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) const;
 
-    VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features) const;
+    [[nodiscard]] VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features) const;
 
-    VkFormat findDepthFormat() const;
+    [[nodiscard]] VkFormat findDepthFormat() const;
 
     static bool hasStencilComponent(VkFormat format);
 
@@ -159,9 +184,11 @@ private:
 
     [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& code) const;
 
-    void recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex) const;
+    [[nodiscard]] const FrameData& getCurrentFrame() const;
 
-    uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
+    void recordCommandBuffer(uint32_t imageIndex) const;
+
+    [[nodiscard]] uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
 
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory) const;
 
@@ -169,7 +196,7 @@ private:
 
     void copyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const;
 
-    VkCommandBuffer beginSingleTimeCommands() const;
+    [[nodiscard]] VkCommandBuffer beginSingleTimeCommands() const;
 
     void endSingleTimeCommands(VkCommandBuffer commandBuffer) const;
 
@@ -179,7 +206,7 @@ private:
 
     void drawFrame();
 
-    void updateUniformBuffer(uint32_t currentImage) const;
+    void updateUniformBuffer() const;
 
     void cleanup() const;
 
@@ -258,10 +285,10 @@ private:
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
 
-    uint32_t currentFrame = 0;
-    std::vector<VkSemaphore> imageAvailableSemaphores;
+    uint64_t frameNumber = 0;
+    std::array<FrameData, MAX_FRAMES_IN_FLIGHT> frames;
+
     std::vector<VkSemaphore> renderFinishedSemaphores;
-    std::vector<VkFence> inFlightFences;
 
     bool framebufferResized = false;
 
@@ -283,22 +310,7 @@ private:
     VkImageView textureImageView;
     VkSampler textureSampler;
 
-    std::vector<VkBuffer> globalBuffers;
-    std::vector<VkDeviceMemory> globalBuffersMemory;
-    std::vector<void*> globalBuffersMapped;
-
-    std::vector<VkBuffer> phongObjectBuffers;
-    std::vector<VkDeviceMemory> phongObjectBuffersMemory;
-    std::vector<void*> phongObjectBuffersMapped;
-
-    std::vector<VkBuffer> texturedObjectBuffers;
-    std::vector<VkDeviceMemory> texturedObjectBuffersMemory;
-    std::vector<void*> texturedObjectBuffersMapped;
-
     VkDescriptorPool descriptorPool;
-    std::vector<VkDescriptorSet> globalDescriptorSets;
-    std::vector<VkDescriptorSet> phongObjectDescriptorSets;
-    std::vector<VkDescriptorSet> texturedObjectDescriptorSets;
 
     //***************************************************************************
     // Scene Members

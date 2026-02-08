@@ -21,8 +21,6 @@
 #include "ArcBallCamera.h"
 #include "VulkanEngineUtils.hpp"
 
-constexpr int MAX_FRAMES_IN_FLIGHT = 2;
-
 const ShapeUtils::ShapeData PLANE_DATA = {
     .vertices = {
         {{ 0.5f, 0.0,  0.5f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f}},
@@ -1052,33 +1050,21 @@ void VulkanEngine::createUniformBuffers() {
     VkDeviceSize phongObjectBufferSize = sizeof(PhongObjectBufferObject) * 2;
     VkDeviceSize texturedObjectBufferSize = sizeof(TexturedObjectBufferObject) * 2;
 
-    globalBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    globalBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
-    globalBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
-
-    phongObjectBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    phongObjectBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
-    phongObjectBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
-
-    texturedObjectBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    texturedObjectBuffersMemory.resize(MAX_FRAMES_IN_FLIGHT);
-    texturedObjectBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT);
-
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    for (auto& frame : frames) {
         createBuffer(globalBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, globalBuffers[i],
-                     globalBuffersMemory[i]);
-        vkMapMemory(device, globalBuffersMemory[i], 0, globalBufferSize, 0, &globalBuffersMapped[i]);
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, frame.globalBuffer,
+                     frame.globalBufferMemory);
+        vkMapMemory(device, frame.globalBufferMemory, 0, globalBufferSize, 0, &frame.globalBufferMapped);
 
         createBuffer(phongObjectBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, phongObjectBuffers[i],
-                     phongObjectBuffersMemory[i]);
-        vkMapMemory(device, phongObjectBuffersMemory[i], 0, phongObjectBufferSize, 0, &phongObjectBuffersMapped[i]);
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, frame.phongObjectBuffer,
+                     frame.phongObjectBufferMemory);
+        vkMapMemory(device, frame.phongObjectBufferMemory, 0, phongObjectBufferSize, 0, &frame.phongObjectBufferMapped);
 
         createBuffer(texturedObjectBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, texturedObjectBuffers[i],
-                     texturedObjectBuffersMemory[i]);
-        vkMapMemory(device, texturedObjectBuffersMemory[i], 0, texturedObjectBufferSize, 0, &texturedObjectBuffersMapped[i]);
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, frame.texturedObjectBuffer,
+                     frame.texturedObjectBufferMemory);
+        vkMapMemory(device, frame.texturedObjectBufferMemory, 0, texturedObjectBufferSize, 0, &frame.texturedObjectBufferMapped);
     }
 }
 
@@ -1102,31 +1088,48 @@ void VulkanEngine::createDescriptorPool() {
 }
 
 void VulkanEngine::createDescriptorSets() {
-    // Global descriptor sets
-    {
-        std::vector layouts(MAX_FRAMES_IN_FLIGHT, globalDescriptorSetLayout);
-        VkDescriptorSetAllocateInfo allocInfo{
+    for (auto& frame : frames) {
+        VkDescriptorSetAllocateInfo globalSetAlloc{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool = descriptorPool,
-            .descriptorSetCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT),
-            .pSetLayouts = layouts.data()
+            .descriptorSetCount = 1,
+            .pSetLayouts = &globalDescriptorSetLayout,
         };
-
-        globalDescriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
-        if (vkAllocateDescriptorSets(device, &allocInfo, globalDescriptorSets.data()) != VK_SUCCESS) {
+        if (vkAllocateDescriptorSets(device, &globalSetAlloc, &frame.globalDescriptorSet) != VK_SUCCESS) {
             throw std::runtime_error("failed to allocate descriptor sets!");
         }
 
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        VkDescriptorSetAllocateInfo phongSetAlloc{
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = descriptorPool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &phongObjectDescriptorSetLayout,
+        };
+        if (vkAllocateDescriptorSets(device, &phongSetAlloc, &frame.phongObjectDescriptorSet) != VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate descriptor sets!");
+        }
+
+        VkDescriptorSetAllocateInfo texturedSetAlloc{
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = descriptorPool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &texturedObjectDescriptorSetLayout,
+        };
+        if (vkAllocateDescriptorSets(device, &texturedSetAlloc, &frame.texturedObjectDescriptorSet) != VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate descriptor sets!");
+        }
+
+        // Global descriptor set
+        {
             VkDescriptorBufferInfo bufferInfo{
-                .buffer = globalBuffers[i],
+                .buffer = frame.globalBuffer,
                 .offset = 0,
                 .range = sizeof(GlobalBufferObject)
             };
 
             VkWriteDescriptorSet descriptorWrite{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = globalDescriptorSets[i],
+                .dstSet = frame.globalDescriptorSet,
                 .dstBinding = 0,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
@@ -1138,33 +1141,18 @@ void VulkanEngine::createDescriptorSets() {
 
             vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
         }
-    }
 
-    // Phong object descriptor sets
-    {
-        std::vector layouts(MAX_FRAMES_IN_FLIGHT, phongObjectDescriptorSetLayout);
-        VkDescriptorSetAllocateInfo allocInfo{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = descriptorPool,
-            .descriptorSetCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT),
-            .pSetLayouts = layouts.data()
-        };
-
-        phongObjectDescriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
-        if (vkAllocateDescriptorSets(device, &allocInfo, phongObjectDescriptorSets.data()) != VK_SUCCESS) {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
-
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        // Phong descriptor set
+        {
             VkDescriptorBufferInfo bufferInfo{
-                .buffer = phongObjectBuffers[i],
+                .buffer = frame.phongObjectBuffer,
                 .offset = 0,
                 .range = sizeof(PhongObjectBufferObject)
             };
 
             VkWriteDescriptorSet descriptorWrite{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = phongObjectDescriptorSets[i],
+                .dstSet = frame.phongObjectDescriptorSet,
                 .dstBinding = 0,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
@@ -1176,26 +1164,11 @@ void VulkanEngine::createDescriptorSets() {
 
             vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
         }
-    }
 
-    // Textured object descriptor sets
-    {
-        std::vector layouts(MAX_FRAMES_IN_FLIGHT, texturedObjectDescriptorSetLayout);
-        VkDescriptorSetAllocateInfo allocInfo{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = descriptorPool,
-            .descriptorSetCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT),
-            .pSetLayouts = layouts.data()
-        };
-
-        texturedObjectDescriptorSets.resize(MAX_FRAMES_IN_FLIGHT);
-        if (vkAllocateDescriptorSets(device, &allocInfo, texturedObjectDescriptorSets.data()) != VK_SUCCESS) {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
-
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        // Textured descriptor set
+        {
             VkDescriptorBufferInfo bufferInfo{
-                .buffer = texturedObjectBuffers[i],
+                .buffer = frame.texturedObjectBuffer,
                 .offset = 0,
                 .range = sizeof(TexturedObjectBufferObject)
             };
@@ -1210,7 +1183,7 @@ void VulkanEngine::createDescriptorSets() {
 
             descriptorWrites[0] = {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = texturedObjectDescriptorSets[i],
+                .dstSet = frame.texturedObjectDescriptorSet,
                 .dstBinding = 0,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
@@ -1222,7 +1195,7 @@ void VulkanEngine::createDescriptorSets() {
 
             descriptorWrites[1] = {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = texturedObjectDescriptorSets[i],
+                .dstSet = frame.texturedObjectDescriptorSet,
                 .dstBinding = 1,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
@@ -1238,23 +1211,21 @@ void VulkanEngine::createDescriptorSets() {
 }
 
 void VulkanEngine::createCommandBuffers() {
-    commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+    for (auto& frame : frames) {
+        VkCommandBufferAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocInfo.commandPool = commandPool;
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
 
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.commandPool = commandPool;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandBufferCount = static_cast<uint32_t>(commandBuffers.size());
-
-    if (vkAllocateCommandBuffers(device, &allocInfo, commandBuffers.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate command buffers!");
+        if (vkAllocateCommandBuffers(device, &allocInfo, &frame.commandBuffer) != VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate command buffers!");
+        }
     }
 }
 
 void VulkanEngine::createSyncObjects() {
-    imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
     renderFinishedSemaphores.resize(swapChainImages.size());
-    inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
 
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -1263,14 +1234,14 @@ void VulkanEngine::createSyncObjects() {
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailableSemaphores[i]) != VK_SUCCESS ||
-            vkCreateFence(device, &fenceInfo, nullptr, &inFlightFences[i]) != VK_SUCCESS) {
+    for (size_t i = 0; i < swapChainImages.size(); i++) {
+        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinishedSemaphores[i]) != VK_SUCCESS) {
             throw std::runtime_error("failed to create synchronization objects for a frame!");
         }
     }
-    for (size_t i = 0; i < swapChainImages.size(); i++) {
-        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinishedSemaphores[i]) != VK_SUCCESS) {
+    for (auto& frame : frames) {
+        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &frame.imageAvailableSemaphore) != VK_SUCCESS ||
+            vkCreateFence(device, &fenceInfo, nullptr, &frame.inFlightFence) != VK_SUCCESS) {
             throw std::runtime_error("failed to create synchronization objects for a frame!");
         }
     }
@@ -1596,13 +1567,19 @@ VkShaderModule VulkanEngine::createShaderModule(const std::vector<char> &code) c
     return shaderModule;
 }
 
-void VulkanEngine::recordCommandBuffer(VkCommandBuffer commandBuffer, const uint32_t imageIndex) const {
+const VulkanEngine::FrameData& VulkanEngine::getCurrentFrame() const {
+    return frames[frameNumber % MAX_FRAMES_IN_FLIGHT];
+}
+
+void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
+    const auto& currentFrame = getCurrentFrame();
+
     VkCommandBufferBeginInfo beginInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = 0, // Optional
         .pInheritanceInfo = nullptr // Optional
     };
-    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+    if (vkBeginCommandBuffer(currentFrame.commandBuffer, &beginInfo) != VK_SUCCESS) {
         throw std::runtime_error("failed to begin recording command buffer!");
     }
 
@@ -1621,7 +1598,7 @@ void VulkanEngine::recordCommandBuffer(VkCommandBuffer commandBuffer, const uint
         .clearValueCount = static_cast<uint32_t>(clearValues.size()),
         .pClearValues = clearValues.data()
     };
-    vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBeginRenderPass(currentFrame.commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 
     VkViewport viewport{
         .x = 0.0f,
@@ -1631,59 +1608,59 @@ void VulkanEngine::recordCommandBuffer(VkCommandBuffer commandBuffer, const uint
         .minDepth = 0.0f,
         .maxDepth = 1.0f
     };
-    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+    vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
 
     VkRect2D scissor{
         .offset = {0, 0},
         .extent = swapChainExtent
     };
-    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+    vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
 
     //***************************************************************************
     // Phong Pipeline
 
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipeline);
+    vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipeline);
 
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 0, 1,
-                            &globalDescriptorSets[currentFrame], 0, nullptr);
+    vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 0, 1,
+                            &currentFrame.globalDescriptorSet, 0, nullptr);
 
     // Draw Model
     {
         VkBuffer vertexBuffers[] = {modelVertexBuffer};
         VkDeviceSize offsets[] = {0};
-        vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-        vkCmdBindIndexBuffer(commandBuffer, modelIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
+        vkCmdBindVertexBuffers(currentFrame.commandBuffer, 0, 1, vertexBuffers, offsets);
+        vkCmdBindIndexBuffer(currentFrame.commandBuffer, modelIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
 
         uint32_t offset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 1, 1, &phongObjectDescriptorSets[currentFrame], 1, &offset);
+        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 1, 1, &currentFrame.phongObjectDescriptorSet, 1, &offset);
 
-        vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(modelData.indices.size()), 1, 0, 0, 0);
+        vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(modelData.indices.size()), 1, 0, 0, 0);
     }
 
     //***************************************************************************
     // Textured Pipeline
 
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipeline);
+    vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipeline);
 
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 0, 1,
-                            &globalDescriptorSets[currentFrame], 0, nullptr);
+    vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 0, 1,
+                            &currentFrame.globalDescriptorSet, 0, nullptr);
 
     // Draw Plane
     {
         VkBuffer vertexBuffers[] = {planeVertexBuffer};
         VkDeviceSize offsets[] = {0};
-        vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-        vkCmdBindIndexBuffer(commandBuffer, planeIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
+        vkCmdBindVertexBuffers(currentFrame.commandBuffer, 0, 1, vertexBuffers, offsets);
+        vkCmdBindIndexBuffer(currentFrame.commandBuffer, planeIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
 
         uint32_t offset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 1, 1, &texturedObjectDescriptorSets[currentFrame], 1, &offset);
+        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 1, 1, &currentFrame.texturedObjectDescriptorSet, 1, &offset);
 
-        vkCmdDrawIndexed(commandBuffer, static_cast<uint32_t>(PLANE_DATA.indices.size()), 1, 0, 0, 0);
+        vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(PLANE_DATA.indices.size()), 1, 0, 0, 0);
     }
 
-    vkCmdEndRenderPass(commandBuffer);
+    vkCmdEndRenderPass(currentFrame.commandBuffer);
 
-    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+    if (vkEndCommandBuffer(currentFrame.commandBuffer) != VK_SUCCESS) {
         throw std::runtime_error("failed to record command buffer!");
     }
 }
@@ -1840,10 +1817,11 @@ void VulkanEngine::mainLoop() {
 }
 
 void VulkanEngine::drawFrame() {
-    vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
+    const auto& currentFrame = getCurrentFrame();
+    vkWaitForFences(device, 1, &currentFrame.inFlightFence, VK_TRUE, UINT64_MAX);
 
     uint32_t imageIndex;
-    VkResult result = vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, imageAvailableSemaphores[currentFrame],
+    VkResult result = vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, currentFrame.imageAvailableSemaphore,
                                             VK_NULL_HANDLE, &imageIndex);
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1854,30 +1832,30 @@ void VulkanEngine::drawFrame() {
     }
 
     // Only reset the fence if we are submitting work
-    vkResetFences(device, 1, &inFlightFences[currentFrame]);
+    vkResetFences(device, 1, &currentFrame.inFlightFence);
 
-    vkResetCommandBuffer(commandBuffers[currentFrame], /*VkCommandBufferResetFlagBits*/ 0);
-    recordCommandBuffer(commandBuffers[currentFrame], imageIndex);
+    vkResetCommandBuffer(currentFrame.commandBuffer, /*VkCommandBufferResetFlagBits*/ 0);
+    recordCommandBuffer(imageIndex);
 
-    updateUniformBuffer(currentFrame);
+    updateUniformBuffer();
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 
-    VkSemaphore waitSemaphores[] = {imageAvailableSemaphores[currentFrame]};
+    VkSemaphore waitSemaphores[] = {currentFrame.imageAvailableSemaphore};
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
     submitInfo.waitSemaphoreCount = 1;
     submitInfo.pWaitSemaphores = waitSemaphores;
     submitInfo.pWaitDstStageMask = waitStages;
 
     submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &commandBuffers[currentFrame];
+    submitInfo.pCommandBuffers = &currentFrame.commandBuffer;
 
     VkSemaphore signalSemaphores[] = {renderFinishedSemaphores[imageIndex]};
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = signalSemaphores;
 
-    if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, inFlightFences[currentFrame]) != VK_SUCCESS) {
+    if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, currentFrame.inFlightFence) != VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
 
@@ -1902,14 +1880,16 @@ void VulkanEngine::drawFrame() {
         throw std::runtime_error("failed to present swap chain image!");
     }
 
-    currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+    frameNumber++;
 }
 
-void VulkanEngine::updateUniformBuffer(uint32_t currentImage) const {
+void VulkanEngine::updateUniformBuffer() const {
     static auto startTime = std::chrono::high_resolution_clock::now();
 
     auto currentTime = std::chrono::high_resolution_clock::now();
     float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
+
+    const auto& currentFrame = getCurrentFrame();
 
     /*UniformBufferObject ubo{};
 
@@ -1934,7 +1914,7 @@ void VulkanEngine::updateUniformBuffer(uint32_t currentImage) const {
         .lightDir = glm::vec3(-1.0f),
         .lightColor = glm::vec3(0.5f)
     };
-    memcpy(globalBuffersMapped[currentImage], &globalUbo, sizeof(globalUbo));
+    memcpy(currentFrame.globalBufferMapped, &globalUbo, sizeof(globalUbo));
 
     PhongObjectBufferObject blueObjectUbo{};
     blueObjectUbo.model = glm::mat4(1.0f);
@@ -1953,13 +1933,13 @@ void VulkanEngine::updateUniformBuffer(uint32_t currentImage) const {
     redObjectUbo.shininess = 32.0f;
 
     std::array objectUbos = {blueObjectUbo, redObjectUbo};
-    memcpy(phongObjectBuffersMapped[currentImage], objectUbos.data(), sizeof(PhongObjectBufferObject) * objectUbos.size());
+    memcpy(currentFrame.phongObjectBufferMapped, objectUbos.data(), sizeof(PhongObjectBufferObject) * objectUbos.size());
 
     TexturedObjectBufferObject texturedObjectUbo{};
     texturedObjectUbo.model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)), glm::vec3(5.0f));
     texturedObjectUbo.normalMatrix = glm::transpose(glm::inverse(texturedObjectUbo.model));
 
-    memcpy(texturedObjectBuffersMapped[currentImage], &texturedObjectUbo, sizeof(TexturedObjectBufferObject));
+    memcpy(currentFrame.texturedObjectBufferMapped, &texturedObjectUbo, sizeof(TexturedObjectBufferObject));
 }
 
 void VulkanEngine::cleanup() const {
@@ -1973,15 +1953,15 @@ void VulkanEngine::cleanup() const {
 
     vkDestroyRenderPass(device, renderPass, nullptr);
 
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        vkDestroyBuffer(device, globalBuffers[i], nullptr);
-        vkFreeMemory(device, globalBuffersMemory[i], nullptr);
+    for (const auto& frame : frames) {
+        vkDestroyBuffer(device, frame.globalBuffer, nullptr);
+        vkFreeMemory(device, frame.globalBufferMemory, nullptr);
 
-        vkDestroyBuffer(device, phongObjectBuffers[i], nullptr);
-        vkFreeMemory(device, phongObjectBuffersMemory[i], nullptr);
+        vkDestroyBuffer(device, frame.phongObjectBuffer, nullptr);
+        vkFreeMemory(device, frame.phongObjectBufferMemory, nullptr);
 
-        vkDestroyBuffer(device, texturedObjectBuffers[i], nullptr);
-        vkFreeMemory(device, texturedObjectBuffersMemory[i], nullptr);
+        vkDestroyBuffer(device, frame.texturedObjectBuffer, nullptr);
+        vkFreeMemory(device, frame.texturedObjectBufferMemory, nullptr);
     }
 
     vkDestroyDescriptorPool(device, descriptorPool, nullptr);
@@ -2013,9 +1993,9 @@ void VulkanEngine::cleanup() const {
     for (size_t i = 0; i < swapChainImages.size(); i++) {
         vkDestroySemaphore(device, renderFinishedSemaphores[i], nullptr);
     }
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        vkDestroySemaphore(device, imageAvailableSemaphores[i], nullptr);
-        vkDestroyFence(device, inFlightFences[i], nullptr);
+    for (const auto& frame : frames) {
+        vkDestroySemaphore(device, frame.imageAvailableSemaphore, nullptr);
+        vkDestroyFence(device, frame.inFlightFence, nullptr);
     }
 
     vkDestroyCommandPool(device, commandPool, nullptr);
