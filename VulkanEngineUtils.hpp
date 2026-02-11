@@ -3,6 +3,7 @@
 
 #include <vector>
 
+#include <fmt/base.h>
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <vulkan/vulkan_core.h>
@@ -178,7 +179,7 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
     _logger->debug(
         "| {0}{1:>{2}} |",
         "maxComputeWorkGroupCount",
-        spdlog::fmt_lib::format(
+        fmt::format(
             "{} {} {}",
             deviceProperties.limits.maxComputeWorkGroupCount[0],
             deviceProperties.limits.maxComputeWorkGroupCount[1],
@@ -190,7 +191,7 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
     _logger->debug(
         "| {0}{1:>{2}} |",
         "maxComputeWorkGroupSize",
-        spdlog::fmt_lib::format(
+        fmt::format(
             "{} {} {}",
             deviceProperties.limits.maxComputeWorkGroupSize[0],
             deviceProperties.limits.maxComputeWorkGroupSize[1],
@@ -209,7 +210,7 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
     _logger->debug(
         "| {0}{1:>{2}} |",
         "maxViewportDimensions",
-        spdlog::fmt_lib::format(
+        fmt::format(
             "{} {}",
             deviceProperties.limits.maxViewportDimensions[0],
             deviceProperties.limits.maxViewportDimensions[1]
@@ -219,7 +220,7 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
     _logger->debug(
         "| {0}{1:>{2}} |",
         "viewportBoundsRange",
-        spdlog::fmt_lib::format(
+        fmt::format(
             "[{},{}]",
             deviceProperties.limits.viewportBoundsRange[0],
             deviceProperties.limits.viewportBoundsRange[1]
@@ -261,7 +262,7 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
     _logger->debug(
         "| {0}{1:>{2}} |",
         "pointSizeRange",
-        spdlog::fmt_lib::format(
+        fmt::format(
             "[{},{}]",
             deviceProperties.limits.pointSizeRange[0],
             deviceProperties.limits.pointSizeRange[1]
@@ -271,7 +272,7 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
     _logger->debug(
         "| {0}{1:>{2}} |",
         "lineWidthRange",
-        spdlog::fmt_lib::format(
+        fmt::format(
             "[{},{}]",
             deviceProperties.limits.lineWidthRange[0],
             deviceProperties.limits.lineWidthRange[1]

@@ -28,5 +28,11 @@ include_directories(${Vulkan_INCLUDE_DIRS})
 add_executable(${PROJECT_NAME} ${SOURCE_FILES} shaders)
 
 target_link_libraries(${PROJECT_NAME}
-        PRIVATE glfw Vulkan::Vulkan glm spdlog
+        PRIVATE
+            glfw
+            Vulkan::Vulkan
+            glm
+            fmt::fmt
+            spdlog
+            freetype
 )

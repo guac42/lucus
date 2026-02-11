@@ -1,14 +1,7 @@
 #version 450
 
 // ***** VERTEX SHADER UNIFORMS *****
-layout(set = 0, binding = 0) uniform GlobalUniforms {
-    mat4 view;
-    mat4 proj;
-    vec3 camera;
-
-    vec3 lightDir;
-    vec3 lightColor;
-} globals;
+#include "include/global_uniforms.glsl"
 
 layout(set = 1, binding = 0) uniform PhongObjectUniforms {
     mat4 normalMatrix;

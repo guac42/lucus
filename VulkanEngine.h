@@ -6,10 +6,13 @@
 
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <glm/glm.hpp>
 
+#include "ArcBallCamera.h"
+#include "ArcBallCamera.h"
 #include "PerspectiveCamera.hpp"
 #include "ShapeUtils.hpp"
 
@@ -21,6 +24,7 @@ constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 const std::string MODEL_PATH = "assets/models/torus.obj";
 
 struct alignas(64) GlobalBufferObject {
+    alignas(16) glm::mat4 screenProj;
     // Camera Matrices - Per Camera
     alignas(16) glm::mat4 view;
     alignas(16) glm::mat4 proj;
@@ -69,11 +73,33 @@ private:
         std::vector<VkPresentModeKHR> presentModes;
     };
 
+    struct Character {
+        glm::ivec2 size;
+        glm::ivec2 bearing;
+        uint32_t offset;
+        uint32_t advance;
+    };
+
+    struct FontVertex {
+        glm::vec2 pos;
+        glm::vec2 texCoord;
+        glm::vec4 color;
+
+        static std::array<VkVertexInputBindingDescription, 1> getBindingDescriptions();
+
+        static std::array<VkVertexInputAttributeDescription, 3> getAttributeDescriptions();
+    };
+
     struct FrameData {
+        size_t frameIndex;
+
         VkSemaphore imageAvailableSemaphore;
         VkFence inFlightFence;
 
         VkCommandBuffer commandBuffer;
+
+        /// The render time of the last frame in nanoseconds
+        uint64_t timeQueryResult;
 
         VkBuffer globalBuffer;
         VkDeviceMemory globalBufferMemory;
@@ -90,6 +116,7 @@ private:
         VkDescriptorSet globalDescriptorSet;
         VkDescriptorSet phongObjectDescriptorSet;
         VkDescriptorSet texturedObjectDescriptorSet;
+        VkDescriptorSet fontDescriptorSet;
     };
 
     void initWindow();
@@ -118,9 +145,13 @@ private:
 
     void createTexturedGraphicsPipeline();
 
+    void createFontGraphicsPipeline();
+
     void createFramebuffers();
 
     void createCommandPool();
+
+    void createQueryPool();
 
     void createTextureImages();
 
@@ -130,7 +161,11 @@ private:
 
     void createDepthResources();
 
-    void createVertexBuffer(const std::vector<ShapeUtils::Vertex>& vertices, VkBuffer& vertexBuffer, VkDeviceMemory& vertexBufferMemory) const;
+    template<typename T>
+    void createStagingBuffer(const std::vector<T>& data, VkBuffer& stagingBuffer, VkDeviceMemory& stagingBufferMemory) const;
+
+    template<typename T>
+    void createVertexBuffer(const std::vector<T>& vertices, VkBuffer& vertexBuffer, VkDeviceMemory& vertexBufferMemory) const;
 
     void createIndexBuffer(const std::vector<uint16_t>& indices, VkBuffer& indexBuffer, VkDeviceMemory& indexBufferMemory) const;
 
@@ -147,6 +182,14 @@ private:
     void cleanupSwapChain() const;
 
     void recreateSwapChain();
+
+    void loadFont(const std::string& fontPath);
+
+    void addText(const std::string& text, glm::ivec2 pos, glm::vec4 color, float scale);
+
+    void clearText();
+
+    void uploadText() const;
 
     static bool checkValidationLayerSupport();
 
@@ -189,6 +232,8 @@ private:
     [[nodiscard]] const FrameData& getCurrentFrame() const;
 
     void recordCommandBuffer(uint32_t imageIndex) const;
+
+    void fetchRenderTimeResult();
 
     [[nodiscard]] uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
 
@@ -284,8 +329,14 @@ private:
     VkPipelineLayout texturedPipelineLayout;
     VkPipeline texturedPipeline;
 
+    VkDescriptorSetLayout fontDescriptorSetLayout;
+    VkPipelineLayout fontPipelineLayout;
+    VkPipeline fontPipeline;
+
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
+
+    VkQueryPool queryPool;
 
     uint64_t frameNumber = 0;
     std::array<FrameData, MAX_FRAMES_IN_FLIGHT> frames;
@@ -318,6 +369,24 @@ private:
     VkSampler textureSampler;
 
     VkDescriptorPool descriptorPool;
+
+    std::unordered_map<char, Character> characters;
+    // Font texture
+    VkImage fontAtlas;
+    VkDeviceMemory fontAtlasMemory;
+    VkImageView fontAtlasView;
+    glm::ivec2 fontAtlasSize;
+
+    // Text data buffers
+    std::vector<FontVertex> textVertices;
+    size_t textVertexBufferCapacity;
+    VkBuffer textVertexBuffer;
+    VkDeviceMemory textVertexBufferMemory;
+
+    std::vector<uint16_t> textIndices;
+    size_t textIndexBufferCapacity;
+    VkBuffer textIndexBuffer;
+    VkDeviceMemory textIndexBufferMemory;
 
     //***************************************************************************
     // Scene Members
