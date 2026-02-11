@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 4.0)
 project(VulkanEngine)
 
 find_package(Vulkan REQUIRED)
+# Remaining dependencies are added in "deps" subdirectory
 
 set(CMAKE_CXX_STANDARD 20)
 set(SOURCE_FILES main.cpp
@@ -13,6 +14,7 @@ set(SOURCE_FILES main.cpp
         ArcBallCamera.h
         VulkanEngineUtils.hpp)
 
+# Add other dependencies (glfw, glm, etc.)
 add_subdirectory(deps)
 
 file(GLOB SHADER_FILES "./shaders/*.glsl")
