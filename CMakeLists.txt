@@ -12,7 +12,11 @@ set(SOURCE_FILES main.cpp
         Camera.hpp
         PerspectiveCamera.hpp
         ArcBallCamera.h
-        VulkanEngineUtils.hpp)
+        VulkanUtils.hpp
+        PipelineBuilder.cpp
+        PipelineBuilder.h
+        ShaderModule.cpp
+        ShaderModule.h)
 
 # Add other dependencies (glfw, glm, etc.)
 add_subdirectory(deps)

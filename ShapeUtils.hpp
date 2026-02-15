@@ -1,7 +1,6 @@
 #ifndef START_SHAPEUTILS_H
 #define START_SHAPEUTILS_H
 
-
 #include <tiny_obj_loader.h>
 
 #include <array>

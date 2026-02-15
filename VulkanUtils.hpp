@@ -1,7 +1,8 @@
-#ifndef START_VULKANENGINEUTILS_HPP
-#define START_VULKANENGINEUTILS_HPP
+#ifndef START_VULKANUTILS_HPP
+#define START_VULKANUTILS_HPP
 
 #include <vector>
+#include <fstream>
 
 #include <fmt/base.h>
 #include <spdlog/spdlog.h>
@@ -9,7 +10,7 @@
 #include <vulkan/vulkan_core.h>
 
 
-namespace VulkanEngineUtils {
+namespace VulkanUtils {
     static constexpr std::string LOGGER_NAME = "VulkanEngine";
     static constexpr std::string VALIDATION_LOGGER_NAME = "ValidationLayer";
 
@@ -27,6 +28,9 @@ namespace VulkanEngineUtils {
     void printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices);
     void printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties);
     void printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties);
+
+    template<std::integral T = char>
+    std::optional<std::vector<T>> readFile(const std::string& filePath);
 };
 
 static constexpr const char* deviceTypeToString(const VkPhysicalDeviceType deviceType) {
@@ -50,23 +54,23 @@ static constexpr spdlog::level::level_enum messageSeverityToLoggerLevel(const Vk
     }
 }
 
-inline void VulkanEngineUtils::initLogger() {
+inline void VulkanUtils::initLogger() {
     _logger = spdlog::stdout_color_mt(LOGGER_NAME);
 }
 
-inline std::shared_ptr<spdlog::logger> VulkanEngineUtils::logger() {
+inline std::shared_ptr<spdlog::logger> VulkanUtils::logger() {
     return _logger;
 }
 
-inline void VulkanEngineUtils::initValidationLogger() {
+inline void VulkanUtils::initValidationLogger() {
     _validationLogger = spdlog::stdout_color_mt(VALIDATION_LOGGER_NAME);
 }
 
-inline std::shared_ptr<spdlog::logger> VulkanEngineUtils::validationLogger() {
+inline std::shared_ptr<spdlog::logger> VulkanUtils::validationLogger() {
     return _validationLogger;
 }
 
-inline void VulkanEngineUtils::printAvailableExtensions(const std::vector<VkExtensionProperties>& extensions) {
+inline void VulkanUtils::printAvailableExtensions(const std::vector<VkExtensionProperties>& extensions) {
     _logger->debug("/-------------------------------------------\\");
     _logger->debug("| Vulkan Available Extensions ({: >2})          |", extensions.size());
     _logger->debug("|-------------------------------------------|");
@@ -76,7 +80,7 @@ inline void VulkanEngineUtils::printAvailableExtensions(const std::vector<VkExte
     _logger->debug("\\-------------------------------------------/");
 }
 
-inline void VulkanEngineUtils::printEnabledExtensions(const std::vector<const char*>& extensionNames) {
+inline void VulkanUtils::printEnabledExtensions(const std::vector<const char*>& extensionNames) {
     _logger->debug("/-------------------------------------------\\");
     _logger->debug("| Enabled Extensions ({: >2})                   |", extensionNames.size());
     _logger->debug("|-------------------------------------------|");
@@ -86,7 +90,7 @@ inline void VulkanEngineUtils::printEnabledExtensions(const std::vector<const ch
     _logger->debug("\\-------------------------------------------/");
 }
 
-inline void VulkanEngineUtils::printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices) {
+inline void VulkanUtils::printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices) {
     _logger->debug("/-------------------------------------------\\");
     _logger->debug("| Physical Devices ({: >2})                     |", devices.size());
     _logger->debug("|-------------------------------------------|");
@@ -104,7 +108,7 @@ inline void VulkanEngineUtils::printDevicesAndInfos(const std::vector<VkPhysical
     _logger->debug("\\-------------------------------------------/");
 }
 
-inline void VulkanEngineUtils::printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties) {
+inline void VulkanUtils::printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties) {
     _logger->info("/-------------------------------------------\\");
     _logger->info("| Selected Device ({:4})                    |", deviceProperties.deviceID);
     _logger->info("|-------------------------------------------|");
@@ -117,7 +121,7 @@ inline void VulkanEngineUtils::printSelectedDevice(const VkPhysicalDevicePropert
     _logger->info("\\-------------------------------------------/");
 }
 
-inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties) {
+inline void VulkanUtils::printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties) {
 #define PRINT_LIMIT(name, value) _logger->debug("| {0}{1:>{2}} |", name, deviceProperties.limits.value, 51-sizeof(name));
 
     _logger->debug("/----------------------------------------------------\\");
@@ -291,4 +295,23 @@ inline void VulkanEngineUtils::printDeviceLimits(const VkPhysicalDevicePropertie
 #undef PRINT_LIMIT
 }
 
-#endif //START_VULKANENGINEUTILS_HPP
+template<std::integral T>
+std::optional<std::vector<T>> VulkanUtils::readFile(const std::string& filePath) {
+    std::ifstream file(filePath, std::ios::ate | std::ios::binary);
+
+    if (!file.is_open()) {
+        return std::nullopt;
+    }
+
+    const size_t fileSize = file.tellg();
+    std::vector<T> buffer(fileSize / sizeof(T));
+
+    file.seekg(0);
+    file.read((char*)buffer.data(), fileSize);
+
+    file.close();
+
+    return buffer;
+}
+
+#endif //START_VULKANUTILS_HPP

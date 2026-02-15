@@ -22,7 +22,9 @@
 #include <freetype/freetype.h>
 
 #include "ArcBallCamera.h"
-#include "VulkanEngineUtils.hpp"
+#include "PipelineBuilder.h"
+#include "VulkanUtils.hpp"
+#include "ShaderModule.h"
 
 const ShapeUtils::ShapeData PLANE_DATA = {
     .vertices = {
@@ -61,7 +63,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     VkDebugUtilsMessageTypeFlagsEXT messageType,
     const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
     void* pUserData) {
-    VulkanEngineUtils::validationLogger()->log(messageSeverityToLoggerLevel(messageSeverity), pCallbackData->pMessage);
+    VulkanUtils::validationLogger()->log(messageSeverityToLoggerLevel(messageSeverity), pCallbackData->pMessage);
 
     return VK_FALSE;
 }
@@ -148,7 +150,7 @@ VulkanEngine::VulkanEngine(const int width, const int height)
 }
 
 void VulkanEngine::run() {
-    VulkanEngineUtils::initLogger();
+    VulkanUtils::initLogger();
 
     setupScene();
     initWindow();
@@ -232,9 +234,7 @@ void VulkanEngine::initVulkan() {
     createImageViews();
     createRenderPass();
     createDescriptorSetLayout();
-    createPhongGraphicsPipeline();
-    createTexturedGraphicsPipeline();
-    createFontGraphicsPipeline();
+    createPipelines();
     handleFramebufferResize();
     createCommandPool();
     createQueryPool();
@@ -292,7 +292,7 @@ void VulkanEngine::createInstance() {
     vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, availableExtensions.data());
 
     // Print a list of all available extensions
-    VulkanEngineUtils::printAvailableExtensions(availableExtensions);
+    VulkanUtils::printAvailableExtensions(availableExtensions);
 
     // Get required extensions
     const auto extensions = getRequiredExtensions();
@@ -300,7 +300,7 @@ void VulkanEngine::createInstance() {
     createInfo.ppEnabledExtensionNames = extensions.data();
 
     // Print a list of the enabled extensions
-    VulkanEngineUtils::printEnabledExtensions(extensions);
+    VulkanUtils::printEnabledExtensions(extensions);
 
     VkDebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
     if (enableValidationLayers) {
@@ -308,7 +308,7 @@ void VulkanEngine::createInstance() {
         createInfo.ppEnabledLayerNames = validationLayers.data();
 
         // Initialize the logger for validation layer
-        VulkanEngineUtils::initValidationLogger();
+        VulkanUtils::initValidationLogger();
 
         populateDebugMessengerCreateInfo(debugCreateInfo);
         createInfo.pNext = (VkDebugUtilsMessengerCreateInfoEXT*)&debugCreateInfo;
@@ -410,7 +410,7 @@ void VulkanEngine::pickPhysicalDevice() {
     vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
 
     // Print a list of available devices with some info
-    VulkanEngineUtils::printDevicesAndInfos(devices);
+    VulkanUtils::printDevicesAndInfos(devices);
 
     for (const auto& device : devices) {
         if (isDeviceSuitable(device)) {
@@ -426,9 +426,9 @@ void VulkanEngine::pickPhysicalDevice() {
     vkGetPhysicalDeviceProperties(physicalDevice, &physicalDeviceProperties);
 
     // Print selected device info
-    VulkanEngineUtils::printSelectedDevice(physicalDeviceProperties);
+    VulkanUtils::printSelectedDevice(physicalDeviceProperties);
     // Print a complete list of limits for the selected device
-    VulkanEngineUtils::printDeviceLimits(physicalDeviceProperties);
+    VulkanUtils::printDeviceLimits(physicalDeviceProperties);
 }
 
 void VulkanEngine::createLogicalDevice() {
@@ -602,7 +602,7 @@ void VulkanEngine::createRenderPass() {
         .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
     };
 
-    const std::array<VkAttachmentDescription, 2> attachments = {colorAttachment, depthAttachment};
+    const std::array attachments = {colorAttachment, depthAttachment};
     VkRenderPassCreateInfo renderPassInfo{
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
         .attachmentCount = static_cast<uint32_t>(attachments.size()),
@@ -619,7 +619,7 @@ void VulkanEngine::createRenderPass() {
 }
 
 void VulkanEngine::createDescriptorSetLayout() {
-    VulkanEngineUtils::logger()->debug("Creating descriptor set layouts");
+    VulkanUtils::logger()->debug("Creating descriptor set layouts");
 
     VkDescriptorSetLayoutBinding globalUboLayoutBinding{
         .binding = 0,
@@ -716,481 +716,93 @@ void VulkanEngine::createDescriptorSetLayout() {
     }
 }
 
-void VulkanEngine::createPhongGraphicsPipeline() {
-    VulkanEngineUtils::logger()->debug("Creating phong graphics pipeline");
+void VulkanEngine::createPipelines() {
+    VulkanUtils::logger()->debug("Creating graphics pipelines");
 
-    auto vertShaderCode = readFile("shaders/phong.v.spv");
-    auto fragShaderCode = readFile("shaders/phong.f.spv");
-
-    VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
-    VkShaderModule fragShaderModule = createShaderModule(fragShaderCode);
-
-    VkPipelineShaderStageCreateInfo vertShaderStageInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_VERTEX_BIT,
-        .module = vertShaderModule,
-        .pName = "main"
-    };
-
-    VkPipelineShaderStageCreateInfo fragShaderStageInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .module = fragShaderModule,
-        .pName = "main"
-    };
-
-    VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
-
-    auto bindingDescription = ShapeUtils::Vertex::getBindingDescription();
+    // Common pipeline settings
     auto attributeDescriptions = ShapeUtils::Vertex::getAttributeDescriptions();
+    PipelineBuilder pipelineBuilder = PipelineBuilder()
+        .addVertexBindingDescription(ShapeUtils::Vertex::getBindingDescription())
+        .addVertexAttributeDescription(attributeDescriptions[0])
+        .addVertexAttributeDescription(attributeDescriptions[1])
+        .addVertexAttributeDescription(attributeDescriptions[2])
+        .enableDepthTest(true)
+        .setRenderPass(renderPass);
 
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount = 1,
-        .pVertexBindingDescriptions = &bindingDescription,
-        .vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size()),
-        .pVertexAttributeDescriptions = attributeDescriptions.data()
-    };
+    // Phong Pipeline
+    {
+        ShaderModule vertModule = ShaderModule::fromFile("shaders/phong.v.spv", device);
+        ShaderModule fragModule = ShaderModule::fromFile("shaders/phong.f.spv", device);
 
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        .primitiveRestartEnable = VK_FALSE
-    };
+        auto pipeline = pipelineBuilder
+            .addShaderStage(vertModule.getStageCreateInfo())
+            .addShaderStage(fragModule.getStageCreateInfo())
+            .addDescriptorSetLayout(globalDescriptorSetLayout)
+            .addDescriptorSetLayout(phongObjectDescriptorSetLayout)
+            .buildPipeline(device);
 
-    // Pipeline dynamic states.
-    // I.e. states that can be changed in an immutable pipeline.
-    std::vector dynamicStates = {
-        VK_DYNAMIC_STATE_VIEWPORT,
-        VK_DYNAMIC_STATE_SCISSOR
-    };
+        phongPipeline = pipeline.pipeline;
+        phongPipelineLayout = pipeline.layout;
 
-    VkPipelineDynamicStateCreateInfo dynamicState{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-        .pDynamicStates = dynamicStates.data()
-    };
-
-    VkPipelineViewportStateCreateInfo viewportState{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        .viewportCount = 1,
-        .scissorCount = 1
-    };
-
-    VkPipelineRasterizationStateCreateInfo rasterizer{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        .depthClampEnable = VK_FALSE,
-        .rasterizerDiscardEnable = VK_FALSE,
-        .polygonMode = VK_POLYGON_MODE_FILL,
-        .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        .depthBiasEnable = VK_FALSE,
-        .depthBiasConstantFactor = 0.0f, // Optional
-        .depthBiasClamp = 0.0f, // Optional
-        .depthBiasSlopeFactor = 0.0f, // Optional
-        .lineWidth = 1.0f
-    };
-
-    VkPipelineMultisampleStateCreateInfo multisampling{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_FALSE,
-        .minSampleShading = 1.0f, // Optional
-        .pSampleMask = nullptr, // Optional
-        .alphaToCoverageEnable = VK_FALSE, // Optional
-        .alphaToOneEnable = VK_FALSE // Optional
-    };
-
-    VkPipelineDepthStencilStateCreateInfo depthStencil{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
-        .depthWriteEnable = VK_TRUE,
-        .depthCompareOp = VK_COMPARE_OP_LESS,
-        .depthBoundsTestEnable = VK_FALSE,
-        .stencilTestEnable = VK_FALSE,
-        .front = {}, // Optional
-        .back = {}, // Optional
-        .minDepthBounds = 0.0f, // Optional
-        .maxDepthBounds = 1.0f // Optional
-    };
-
-    VkPipelineColorBlendAttachmentState colorBlendAttachment{
-        .blendEnable = VK_FALSE,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE, // Optional
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // Optional
-        .colorBlendOp = VK_BLEND_OP_ADD, // Optional
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, // Optional
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // Optional
-        .alphaBlendOp = VK_BLEND_OP_ADD, // Optional
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
-        | VK_COLOR_COMPONENT_A_BIT
-    };
-
-    VkPipelineColorBlendStateCreateInfo colorBlending{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .logicOpEnable = VK_FALSE,
-        .logicOp = VK_LOGIC_OP_COPY, // Optional
-        .attachmentCount = 1,
-        .pAttachments = &colorBlendAttachment,
-        .blendConstants = {0.0f, 0.0f, 0.0f, 0.0f}, // Optional
-    };
-
-    VkDescriptorSetLayout descriptorSetLayouts[] = {globalDescriptorSetLayout, phongObjectDescriptorSetLayout};
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 2,
-        .pSetLayouts = descriptorSetLayouts,
-        .pushConstantRangeCount = 0, // Optional
-        .pPushConstantRanges = nullptr // Optional
-    };
-
-    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &phongPipelineLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create pipeline layout!");
+        fragModule.destroy(device);
+        vertModule.destroy(device);
     }
 
-    VkGraphicsPipelineCreateInfo pipelineInfo{
-        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .stageCount = 2,
-        .pStages = shaderStages,
-        .pVertexInputState = &vertexInputInfo,
-        .pInputAssemblyState = &inputAssembly,
-        .pViewportState = &viewportState,
-        .pRasterizationState = &rasterizer,
-        .pMultisampleState = &multisampling,
-        .pDepthStencilState = &depthStencil,
-        .pColorBlendState = &colorBlending,
-        .pDynamicState = &dynamicState,
-        .layout = phongPipelineLayout,
-        .renderPass = renderPass,
-        .subpass = 0,
-        .basePipelineHandle = VK_NULL_HANDLE, // Optional
-        .basePipelineIndex = -1 // Optional
-    };
+    // Preserve common pipeline settings
+    pipelineBuilder
+        .clearShaderStages()
+        .clearDescriptorSetLayouts();
 
-    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &phongPipeline) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create graphics pipeline!");
+    // Textured Pipeline
+    {
+        ShaderModule vertModule = ShaderModule::fromFile("shaders/textured.v.spv", device);
+        ShaderModule fragModule = ShaderModule::fromFile("shaders/textured.f.spv", device);
+
+        auto pipeline = pipelineBuilder
+            .addShaderStage(vertModule.getStageCreateInfo())
+            .addShaderStage(fragModule.getStageCreateInfo())
+            .addDescriptorSetLayout(globalDescriptorSetLayout)
+            .addDescriptorSetLayout(texturedObjectDescriptorSetLayout)
+            .buildPipeline(device);
+
+        texturedPipeline = pipeline.pipeline;
+        texturedPipelineLayout = pipeline.layout;
+
+        fragModule.destroy(device);
+        vertModule.destroy(device);
     }
 
-    vkDestroyShaderModule(device, fragShaderModule, nullptr);
-    vkDestroyShaderModule(device, vertShaderModule, nullptr);
-}
+    // Clear all pipeline settings
+    pipelineBuilder
+        .clear()
+        .setRenderPass(renderPass);
 
-void VulkanEngine::createTexturedGraphicsPipeline() {
-    VulkanEngineUtils::logger()->debug("Creating textured graphics pipeline");
+    // Font Pipeline
+    {
+        ShaderModule vertModule = ShaderModule::fromFile("shaders/glyph.v.spv", device);
+        ShaderModule fragModule = ShaderModule::fromFile("shaders/glyph.f.spv", device);
 
-    auto vertShaderCode = readFile("shaders/textured.v.spv");
-    auto fragShaderCode = readFile("shaders/textured.f.spv");
+        auto bindingDescriptions = FontVertex::getBindingDescriptions();
+        auto attributeDescriptions = FontVertex::getAttributeDescriptions();
 
-    VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
-    VkShaderModule fragShaderModule = createShaderModule(fragShaderCode);
+        auto pipeline = pipelineBuilder
+            .addVertexBindingDescription(bindingDescriptions[0])
+            .addVertexAttributeDescription(attributeDescriptions[0])
+            .addVertexAttributeDescription(attributeDescriptions[1])
+            .addVertexAttributeDescription(attributeDescriptions[2])
+            .addShaderStage(vertModule.getStageCreateInfo())
+            .addShaderStage(fragModule.getStageCreateInfo())
+            .enableAlphaBlend()
+            .addDescriptorSetLayout(globalDescriptorSetLayout)
+            .addDescriptorSetLayout(fontDescriptorSetLayout)
+            .buildPipeline(device);
 
-    VkPipelineShaderStageCreateInfo vertShaderStageInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_VERTEX_BIT,
-        .module = vertShaderModule,
-        .pName = "main"
-    };
+        fontPipeline = pipeline.pipeline;
+        fontPipelineLayout = pipeline.layout;
 
-    VkPipelineShaderStageCreateInfo fragShaderStageInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .module = fragShaderModule,
-        .pName = "main"
-    };
-
-    VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
-
-    auto bindingDescription = ShapeUtils::Vertex::getBindingDescription();
-    auto attributeDescriptions = ShapeUtils::Vertex::getAttributeDescriptions();
-
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount = 1,
-        .pVertexBindingDescriptions = &bindingDescription,
-        .vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size()),
-        .pVertexAttributeDescriptions = attributeDescriptions.data()
-    };
-
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        .primitiveRestartEnable = VK_FALSE
-    };
-
-    // Pipeline dynamic states.
-    // I.e. states that can be changed in an immutable pipeline.
-    std::vector dynamicStates = {
-        VK_DYNAMIC_STATE_VIEWPORT,
-        VK_DYNAMIC_STATE_SCISSOR
-    };
-
-    VkPipelineDynamicStateCreateInfo dynamicState{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-        .pDynamicStates = dynamicStates.data()
-    };
-
-    VkPipelineViewportStateCreateInfo viewportState{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        .viewportCount = 1,
-        .scissorCount = 1
-    };
-
-    VkPipelineRasterizationStateCreateInfo rasterizer{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        .depthClampEnable = VK_FALSE,
-        .rasterizerDiscardEnable = VK_FALSE,
-        .polygonMode = VK_POLYGON_MODE_FILL,
-        .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        .depthBiasEnable = VK_FALSE,
-        .depthBiasConstantFactor = 0.0f, // Optional
-        .depthBiasClamp = 0.0f, // Optional
-        .depthBiasSlopeFactor = 0.0f, // Optional
-        .lineWidth = 1.0f
-    };
-
-    VkPipelineMultisampleStateCreateInfo multisampling{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_FALSE,
-        .minSampleShading = 1.0f, // Optional
-        .pSampleMask = nullptr, // Optional
-        .alphaToCoverageEnable = VK_FALSE, // Optional
-        .alphaToOneEnable = VK_FALSE // Optional
-    };
-
-    VkPipelineDepthStencilStateCreateInfo depthStencil{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
-        .depthWriteEnable = VK_TRUE,
-        .depthCompareOp = VK_COMPARE_OP_LESS,
-        .depthBoundsTestEnable = VK_FALSE,
-        .stencilTestEnable = VK_FALSE,
-        .front = {}, // Optional
-        .back = {}, // Optional
-        .minDepthBounds = 0.0f, // Optional
-        .maxDepthBounds = 1.0f // Optional
-    };
-
-    VkPipelineColorBlendAttachmentState colorBlendAttachment{
-        .blendEnable = VK_FALSE,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE, // Optional
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO, // Optional
-        .colorBlendOp = VK_BLEND_OP_ADD, // Optional
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, // Optional
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, // Optional
-        .alphaBlendOp = VK_BLEND_OP_ADD, // Optional
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
-        | VK_COLOR_COMPONENT_A_BIT
-    };
-
-    VkPipelineColorBlendStateCreateInfo colorBlending{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .logicOpEnable = VK_FALSE,
-        .logicOp = VK_LOGIC_OP_COPY, // Optional
-        .attachmentCount = 1,
-        .pAttachments = &colorBlendAttachment,
-        .blendConstants = {0.0f, 0.0f, 0.0f, 0.0f}, // Optional
-    };
-
-    VkDescriptorSetLayout descriptorSetLayouts[] = {globalDescriptorSetLayout, texturedObjectDescriptorSetLayout};
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 2,
-        .pSetLayouts = descriptorSetLayouts,
-        .pushConstantRangeCount = 0, // Optional
-        .pPushConstantRanges = nullptr // Optional
-    };
-
-    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &texturedPipelineLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create pipeline layout!");
+        fragModule.destroy(device);
+        vertModule.destroy(device);
     }
-
-    VkGraphicsPipelineCreateInfo pipelineInfo{
-        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .stageCount = 2,
-        .pStages = shaderStages,
-        .pVertexInputState = &vertexInputInfo,
-        .pInputAssemblyState = &inputAssembly,
-        .pViewportState = &viewportState,
-        .pRasterizationState = &rasterizer,
-        .pMultisampleState = &multisampling,
-        .pDepthStencilState = &depthStencil,
-        .pColorBlendState = &colorBlending,
-        .pDynamicState = &dynamicState,
-        .layout = texturedPipelineLayout,
-        .renderPass = renderPass,
-        .subpass = 0,
-        .basePipelineHandle = VK_NULL_HANDLE, // Optional
-        .basePipelineIndex = -1 // Optional
-    };
-
-    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &texturedPipeline) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create graphics pipeline!");
-    }
-
-    vkDestroyShaderModule(device, fragShaderModule, nullptr);
-    vkDestroyShaderModule(device, vertShaderModule, nullptr);
-}
-
-void VulkanEngine::createFontGraphicsPipeline() {
-    VulkanEngineUtils::logger()->debug("Creating font graphics pipeline");
-
-    auto vertShaderCode = readFile("shaders/glyph.v.spv");
-    auto fragShaderCode = readFile("shaders/glyph.f.spv");
-
-    VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
-    VkShaderModule fragShaderModule = createShaderModule(fragShaderCode);
-
-    VkPipelineShaderStageCreateInfo vertShaderStageInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_VERTEX_BIT,
-        .module = vertShaderModule,
-        .pName = "main"
-    };
-
-    VkPipelineShaderStageCreateInfo fragShaderStageInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .module = fragShaderModule,
-        .pName = "main"
-    };
-
-    VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
-
-    auto bindingDescriptions = FontVertex::getBindingDescriptions();
-    auto attributeDescriptions = FontVertex::getAttributeDescriptions();
-
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .vertexBindingDescriptionCount = static_cast<uint32_t>(bindingDescriptions.size()),
-        .pVertexBindingDescriptions = bindingDescriptions.data(),
-        .vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size()),
-        .pVertexAttributeDescriptions = attributeDescriptions.data()
-    };
-
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        .primitiveRestartEnable = VK_FALSE
-    };
-
-    // Pipeline dynamic states.
-    // I.e. states that can be changed in an immutable pipeline.
-    std::vector dynamicStates = {
-        VK_DYNAMIC_STATE_VIEWPORT,
-        VK_DYNAMIC_STATE_SCISSOR
-    };
-
-    VkPipelineDynamicStateCreateInfo dynamicState{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-        .pDynamicStates = dynamicStates.data()
-    };
-
-    VkPipelineViewportStateCreateInfo viewportState{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        .viewportCount = 1,
-        .scissorCount = 1
-    };
-
-    VkPipelineRasterizationStateCreateInfo rasterizer{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        .depthClampEnable = VK_FALSE,
-        .rasterizerDiscardEnable = VK_FALSE,
-        .polygonMode = VK_POLYGON_MODE_FILL,
-        .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        .depthBiasEnable = VK_FALSE,
-        .depthBiasConstantFactor = 0.0f, // Optional
-        .depthBiasClamp = 0.0f, // Optional
-        .depthBiasSlopeFactor = 0.0f, // Optional
-        .lineWidth = 1.0f
-    };
-
-    VkPipelineMultisampleStateCreateInfo multisampling{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_FALSE,
-        .minSampleShading = 1.0f, // Optional
-        .pSampleMask = nullptr, // Optional
-        .alphaToCoverageEnable = VK_FALSE, // Optional
-        .alphaToOneEnable = VK_FALSE // Optional
-    };
-
-    VkPipelineDepthStencilStateCreateInfo depthStencil{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
-        .depthWriteEnable = VK_TRUE,
-        .depthCompareOp = VK_COMPARE_OP_LESS,
-        .depthBoundsTestEnable = VK_FALSE,
-        .stencilTestEnable = VK_FALSE,
-        .front = {}, // Optional
-        .back = {}, // Optional
-        .minDepthBounds = 0.0f, // Optional
-        .maxDepthBounds = 1.0f // Optional
-    };
-
-    VkPipelineColorBlendAttachmentState colorBlendAttachment{
-        .blendEnable = VK_TRUE,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorBlendOp = VK_BLEND_OP_ADD,
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-        .alphaBlendOp = VK_BLEND_OP_ADD,
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
-        | VK_COLOR_COMPONENT_A_BIT
-    };
-
-    VkPipelineColorBlendStateCreateInfo colorBlending{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .logicOpEnable = VK_FALSE,
-        .logicOp = VK_LOGIC_OP_COPY, // Optional
-        .attachmentCount = 1,
-        .pAttachments = &colorBlendAttachment,
-        .blendConstants = {0.0f, 0.0f, 0.0f, 0.0f}, // Optional
-    };
-
-    VkDescriptorSetLayout descriptorSetLayouts[] = {globalDescriptorSetLayout, fontDescriptorSetLayout};
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 2,
-        .pSetLayouts = descriptorSetLayouts,
-        .pushConstantRangeCount = 0, // Optional
-        .pPushConstantRanges = nullptr // Optional
-    };
-
-    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &fontPipelineLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create pipeline layout!");
-    }
-
-    VkGraphicsPipelineCreateInfo pipelineInfo{
-        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .stageCount = 2,
-        .pStages = shaderStages,
-        .pVertexInputState = &vertexInputInfo,
-        .pInputAssemblyState = &inputAssembly,
-        .pViewportState = &viewportState,
-        .pRasterizationState = &rasterizer,
-        .pMultisampleState = &multisampling,
-        .pDepthStencilState = &depthStencil,
-        .pColorBlendState = &colorBlending,
-        .pDynamicState = &dynamicState,
-        .layout = fontPipelineLayout,
-        .renderPass = renderPass,
-        .subpass = 0,
-        .basePipelineHandle = VK_NULL_HANDLE, // Optional
-        .basePipelineIndex = -1 // Optional
-    };
-
-    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &fontPipeline) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create graphics pipeline!");
-    }
-
-    vkDestroyShaderModule(device, fragShaderModule, nullptr);
-    vkDestroyShaderModule(device, vertShaderModule, nullptr);
 }
 
 void VulkanEngine::createFramebuffers() {
@@ -1613,7 +1225,7 @@ void VulkanEngine::createSyncObjects() {
 }
 
 void VulkanEngine::cleanupSwapChain() const {
-    VulkanEngineUtils::logger()->debug("Cleaning up Swap Chain...");
+    VulkanUtils::logger()->debug("Cleaning up Swap Chain...");
 
     vkDestroyImageView(device, depthImageView, nullptr);
     vkDestroyImage(device, depthImage, nullptr);
@@ -1631,7 +1243,7 @@ void VulkanEngine::cleanupSwapChain() const {
 }
 
 void VulkanEngine::recreateSwapChain() {
-    VulkanEngineUtils::logger()->debug("Recreating Swap Chain...");
+    VulkanUtils::logger()->debug("Recreating Swap Chain...");
 
     windowWidth = 0;
     windowHeight = 0;
@@ -1654,7 +1266,7 @@ void VulkanEngine::recreateSwapChain() {
 }
 
 void VulkanEngine::loadFont(const std::string& fontPath) {
-    VulkanEngineUtils::logger()->info("Loading font: {}", fontPath);
+    VulkanUtils::logger()->info("Loading font: {}", fontPath);
 
     FT_Library ft;
     FT_Face face;
@@ -1669,14 +1281,14 @@ void VulkanEngine::loadFont(const std::string& fontPath) {
 
     FT_Set_Pixel_Sizes(face, 0, 32);
 
-    VulkanEngineUtils::logger()->debug("Loading font glyph data");
+    VulkanUtils::logger()->debug("Loading font glyph data");
 
     unsigned int bitmapHeight = 0, bitmapWidth = 0;
     std::unordered_map<char, std::vector<uint8_t>> glyphDataMap;
 
     for (unsigned char c = 32; c < 128; c++) {
         if (FT_Load_Char(face, c, FT_LOAD_RENDER)) {
-            VulkanEngineUtils::logger()->error("Could not load font glyph");
+            VulkanUtils::logger()->error("Could not load font glyph");
             continue;
         }
 
@@ -1714,7 +1326,7 @@ void VulkanEngine::loadFont(const std::string& fontPath) {
     FT_Done_Face(face);
     FT_Done_FreeType(ft);
 
-    VulkanEngineUtils::logger()->debug("Loading font atlas");
+    VulkanUtils::logger()->debug("Loading font atlas");
 
     fontAtlasSize = {bitmapWidth, bitmapHeight};
 
@@ -1738,7 +1350,7 @@ void VulkanEngine::loadFont(const std::string& fontPath) {
         xpos += width;
     }
 
-    VulkanEngineUtils::logger()->debug("Creating font atlas image");
+    VulkanUtils::logger()->debug("Creating font atlas image");
 
     // Create staging buffer
     VkBuffer stagingBuffer;
@@ -1829,11 +1441,11 @@ void VulkanEngine::clearText() {
 
 void VulkanEngine::uploadText() const {
     if (textVertices.size() > textVertexBufferCapacity) {
-        VulkanEngineUtils::logger()->warn("Attempted to copy too many vertices to text buffer");
+        VulkanUtils::logger()->warn("Attempted to copy too many vertices to text buffer");
         return;
     }
     if (textIndices.size() > textIndexBufferCapacity) {
-        VulkanEngineUtils::logger()->warn("Attempted to copy too many indices to text buffer");
+        VulkanUtils::logger()->warn("Attempted to copy too many indices to text buffer");
         return;
     }
 
@@ -2158,29 +1770,12 @@ void VulkanEngine::transitionImageLayout(VkImage image, const VkImageLayout oldL
     endSingleTimeCommands(commandBuffer);
 }
 
-std::vector<char> VulkanEngine::readFile(const std::string& filename) {
-    std::ifstream file(filename, std::ios::ate | std::ios::binary);
-
-    if (!file.is_open()) {
-        throw std::runtime_error("failed to open file!");
-    }
-
-    size_t fileSize = (size_t)file.tellg();
-    std::vector<char> buffer(fileSize);
-
-    file.seekg(0);
-    file.read(buffer.data(), fileSize);
-
-    file.close();
-
-    return buffer;
-}
-
 VkShaderModule VulkanEngine::createShaderModule(const std::vector<char>& code) const {
-    VkShaderModuleCreateInfo createInfo{};
-    createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    createInfo.codeSize = code.size();
-    createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
+    VkShaderModuleCreateInfo createInfo{
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = code.size(),
+        .pCode = reinterpret_cast<const uint32_t*>(code.data())
+    };
 
     VkShaderModule shaderModule;
     if (vkCreateShaderModule(device, &createInfo, nullptr, &shaderModule) != VK_SUCCESS) {
@@ -2336,7 +1931,7 @@ void VulkanEngine::fetchRenderTimeResult() {
     );
 
     if (result == VK_NOT_READY) {
-        VulkanEngineUtils::logger()->debug("Query result not ready yet!");
+        VulkanUtils::logger()->debug("Query result not ready yet!");
         return;
     }
     if (result == VK_SUCCESS) {
@@ -2432,18 +2027,20 @@ void VulkanEngine::copyBufferToImage(VkBuffer buffer, VkImage image, const uint3
 }
 
 VkCommandBuffer VulkanEngine::beginSingleTimeCommands() const {
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandPool = commandPool;
-    allocInfo.commandBufferCount = 1;
+    VkCommandBufferAllocateInfo allocInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = commandPool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1
+    };
 
     VkCommandBuffer commandBuffer;
     vkAllocateCommandBuffers(device, &allocInfo, &commandBuffer);
 
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VkCommandBufferBeginInfo beginInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    };
 
     vkBeginCommandBuffer(commandBuffer, &beginInfo);
 
@@ -2453,10 +2050,11 @@ VkCommandBuffer VulkanEngine::beginSingleTimeCommands() const {
 void VulkanEngine::endSingleTimeCommands(VkCommandBuffer commandBuffer) const {
     vkEndCommandBuffer(commandBuffer);
 
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &commandBuffer;
+    VkSubmitInfo submitInfo{
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &commandBuffer
+    };
 
     vkQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
     vkQueueWaitIdle(graphicsQueue);
@@ -2635,7 +2233,7 @@ void VulkanEngine::updateUniformBuffer() const {
 }
 
 void VulkanEngine::cleanup() const {
-    VulkanEngineUtils::logger()->info("Cleaning up...");
+    VulkanUtils::logger()->info("Cleaning up...");
 
     cleanupSwapChain();
 

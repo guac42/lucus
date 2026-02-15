@@ -141,11 +141,7 @@ private:
 
     void createDescriptorSetLayout();
 
-    void createPhongGraphicsPipeline();
-
-    void createTexturedGraphicsPipeline();
-
-    void createFontGraphicsPipeline();
+    void createPipelines();
 
     void createFramebuffers();
 
@@ -225,8 +221,6 @@ private:
 
     void transitionImageLayout(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const;
 
-    static std::vector<char> readFile(const std::string& filename);
-
     [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& code) const;
 
     [[nodiscard]] const FrameData& getCurrentFrame() const;
@@ -243,6 +237,11 @@ private:
 
     void copyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const;
 
+    /**TODO: If we start submitting many single time commands per frame, it will become beneficial to pool command
+      * buffers, then "flush" (QueueSubmit the buffers) before drawing the frame. Eventually we will want multiple
+      * threads creating buffers and then do one submit of all the buffers on one thread. The same can be done for
+      * draw command buffers.
+      */
     [[nodiscard]] VkCommandBuffer beginSingleTimeCommands() const;
 
     void endSingleTimeCommands(VkCommandBuffer commandBuffer) const;
