@@ -14,13 +14,14 @@
 #include "ArcBallCamera.h"
 #include "ArcBallCamera.h"
 #include "PerspectiveCamera.hpp"
-#include "ShapeUtils.hpp"
+#include "Mesh.h"
 
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
+constexpr uint32_t MODEL_INSTANCES = 500;
 const std::string MODEL_PATH = "assets/models/torus.obj";
 
 struct alignas(64) GlobalBufferObject {
@@ -35,11 +36,7 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::vec3 lightColor;
 };
 
-struct alignas(64) PhongObjectBufferObject {
-    // Object Matrices - Per object
-    alignas(16) glm::mat4 normalMatrix;
-    alignas(16) glm::mat4 model;
-
+struct alignas(64) PhongBufferObject {
     // Material Properties - Per object
     alignas(16) glm::vec3 ambientColor;
     alignas(16) glm::vec3 diffuseColor;
@@ -47,7 +44,7 @@ struct alignas(64) PhongObjectBufferObject {
                 float shininess;            // 4 bytes
 };
 
-struct alignas(64) TexturedObjectBufferObject {
+struct alignas(64) ModelBufferObject {
     // Object Matrices - Per object
     alignas(16) glm::mat4 normalMatrix;
     alignas(16) glm::mat4 model;
@@ -104,16 +101,17 @@ private:
         VkBuffer globalBuffer;
         VkDeviceMemory globalBufferMemory;
         void* globalBufferMapped;
-        
+
+        VkBuffer modelBuffer;
+        VkDeviceMemory modelBufferMemory;
+        void* modelBufferMapped;
+
         VkBuffer phongObjectBuffer;
         VkDeviceMemory phongObjectBufferMemory;
         void* phongObjectBufferMapped;
-        
-        VkBuffer texturedObjectBuffer;
-        VkDeviceMemory texturedObjectBufferMemory;
-        void* texturedObjectBufferMapped;
 
         VkDescriptorSet globalDescriptorSet;
+        VkDescriptorSet modelDescriptorSet;
         VkDescriptorSet phongObjectDescriptorSet;
         VkDescriptorSet texturedObjectDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
@@ -166,6 +164,8 @@ private:
     void createIndexBuffer(const std::vector<uint16_t>& indices, VkBuffer& indexBuffer, VkDeviceMemory& indexBufferMemory) const;
 
     void createUniformBuffers();
+
+    void populateUniformBuffers() const;
 
     void createDescriptorPool();
 
@@ -319,6 +319,7 @@ private:
 
     VkRenderPass renderPass;
     VkDescriptorSetLayout globalDescriptorSetLayout;
+    VkDescriptorSetLayout modelDescriptorSetLayout;
 
     VkDescriptorSetLayout phongObjectDescriptorSetLayout;
     VkPipelineLayout phongPipelineLayout;
@@ -390,7 +391,7 @@ private:
     //***************************************************************************
     // Scene Members
 
-    ShapeUtils::ShapeData modelData;
+    Mesh primaryMesh;
 
     //***************************************************************************
     // Camera Members

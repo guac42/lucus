@@ -26,16 +26,6 @@
 #include "VulkanUtils.hpp"
 #include "ShaderModule.h"
 
-const ShapeUtils::ShapeData PLANE_DATA = {
-    .vertices = {
-        {{0.5f, 0.0, 0.5f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f}},
-        {{-0.5f, 0.0, 0.5f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}},
-        {{-0.5f, 0.0, -0.5f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f}},
-        {{0.5f, 0.0, -0.5f}, {0.0f, 1.0f, 0.0f}, {1.0f, 1.0f}},
-    },
-    .indices = {2, 1, 0, 3, 2, 0}
-};
-
 // Layers required for validation
 const std::vector validationLayers = {
     "VK_LAYER_KHRONOS_validation",
@@ -57,6 +47,10 @@ constexpr bool enableValidationLayers = true;
 
 
 constexpr float NS_TO_MS = 1.f / 1000000.f;
+
+static float randFloat(const float low, const float high) {
+    return low + static_cast<float>(rand()) / (RAND_MAX/(high-low));
+}
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
@@ -243,11 +237,13 @@ void VulkanEngine::initVulkan() {
     createTextureSampler();
     createDepthResources();
     createFramebuffers();
-    modelData = ShapeUtils::loadModel(MODEL_PATH);
-    createVertexBuffer(modelData.vertices, modelVertexBuffer, modelVertexBufferMemory);
-    createIndexBuffer(modelData.indices, modelIndexBuffer, modelIndexBufferMemory);
-    createVertexBuffer(PLANE_DATA.vertices, planeVertexBuffer, planeVertexBufferMemory);
-    createIndexBuffer(PLANE_DATA.indices, planeIndexBuffer, planeIndexBufferMemory);
+    // primaryMesh = Mesh::loadObj(MODEL_PATH);
+    primaryMesh = Mesh::trefoil();
+    createVertexBuffer(primaryMesh.getVertices(), modelVertexBuffer, modelVertexBufferMemory);
+    createIndexBuffer(primaryMesh.getIndices(), modelIndexBuffer, modelIndexBufferMemory);
+    const Mesh planeMesh = Mesh::plane();
+    createVertexBuffer(planeMesh.getVertices(), planeVertexBuffer, planeVertexBufferMemory);
+    createIndexBuffer(planeMesh.getIndices(), planeIndexBuffer, planeIndexBufferMemory);
 
     constexpr size_t INITIAL_TEXT_BUFFER_SIZE = 128;
     textVertexBufferCapacity = INITIAL_TEXT_BUFFER_SIZE * 4;
@@ -262,6 +258,7 @@ void VulkanEngine::initVulkan() {
     // TODO: Where does this go?
     loadFont("assets/fonts/Gudea-Regular.ttf");
     createUniformBuffers();
+    populateUniformBuffers();
     createDescriptorPool();
     createDescriptorSets();
     createCommandBuffers();
@@ -639,11 +636,29 @@ void VulkanEngine::createDescriptorSetLayout() {
         throw std::runtime_error("failed to create descriptor set layout!");
     }
 
+    VkDescriptorSetLayoutBinding modelUboLayoutBinding{
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .pImmutableSamplers = nullptr // Optional
+    };
+
+    VkDescriptorSetLayoutCreateInfo modelLayoutBinding{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindings = &modelUboLayoutBinding
+    };
+
+    if (vkCreateDescriptorSetLayout(device, &modelLayoutBinding, nullptr, &modelDescriptorSetLayout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create descriptor set layout!");
+    }
+
     VkDescriptorSetLayoutBinding phongObjectUboLayoutBinding{
         .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
         .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
         .pImmutableSamplers = nullptr // Optional
     };
 
@@ -658,16 +673,8 @@ void VulkanEngine::createDescriptorSetLayout() {
         throw std::runtime_error("failed to create descriptor set layout!");
     }
 
-    VkDescriptorSetLayoutBinding texturedObjectUboLayoutBinding{
-        .binding = 0,
-        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
-        .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-        .pImmutableSamplers = nullptr // Optional
-    };
-
     VkDescriptorSetLayoutBinding texturedObjectAlbedoLayoutBinding{
-        .binding = 1,
+        .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -675,7 +682,7 @@ void VulkanEngine::createDescriptorSetLayout() {
     };
 
     VkDescriptorSetLayoutBinding texturedObjectNormalLayoutBinding{
-        .binding = 2,
+        .binding = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -683,7 +690,7 @@ void VulkanEngine::createDescriptorSetLayout() {
     };
 
     std::array texturedObjectLayoutBindings{
-        texturedObjectUboLayoutBinding, texturedObjectAlbedoLayoutBinding, texturedObjectNormalLayoutBinding
+        texturedObjectAlbedoLayoutBinding, texturedObjectNormalLayoutBinding
     };
     VkDescriptorSetLayoutCreateInfo texturedObjectLayoutBinding{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -720,9 +727,9 @@ void VulkanEngine::createPipelines() {
     VulkanUtils::logger()->debug("Creating graphics pipelines");
 
     // Common pipeline settings
-    auto attributeDescriptions = ShapeUtils::Vertex::getAttributeDescriptions();
+    auto attributeDescriptions = Mesh::Vertex::getAttributeDescriptions();
     PipelineBuilder pipelineBuilder = PipelineBuilder()
-        .addVertexBindingDescription(ShapeUtils::Vertex::getBindingDescription())
+        .addVertexBindingDescription(Mesh::Vertex::getBindingDescription())
         .addVertexAttributeDescription(attributeDescriptions[0])
         .addVertexAttributeDescription(attributeDescriptions[1])
         .addVertexAttributeDescription(attributeDescriptions[2])
@@ -739,6 +746,7 @@ void VulkanEngine::createPipelines() {
             .addShaderStage(fragModule.getStageCreateInfo())
             .addDescriptorSetLayout(globalDescriptorSetLayout)
             .addDescriptorSetLayout(phongObjectDescriptorSetLayout)
+            .addDescriptorSetLayout(modelDescriptorSetLayout)
             .buildPipeline(device);
 
         phongPipeline = pipeline.pipeline;
@@ -763,6 +771,7 @@ void VulkanEngine::createPipelines() {
             .addShaderStage(fragModule.getStageCreateInfo())
             .addDescriptorSetLayout(globalDescriptorSetLayout)
             .addDescriptorSetLayout(texturedObjectDescriptorSetLayout)
+            .addDescriptorSetLayout(modelDescriptorSetLayout)
             .buildPipeline(device);
 
         texturedPipeline = pipeline.pipeline;
@@ -966,8 +975,8 @@ void VulkanEngine::createIndexBuffer(const std::vector<uint16_t>& indices, VkBuf
 
 void VulkanEngine::createUniformBuffers() {
     VkDeviceSize globalBufferSize = sizeof(GlobalBufferObject);
-    VkDeviceSize phongObjectBufferSize = sizeof(PhongObjectBufferObject) * 2;
-    VkDeviceSize texturedObjectBufferSize = sizeof(TexturedObjectBufferObject) * 2;
+    VkDeviceSize modelBufferSize = sizeof(ModelBufferObject) * (MODEL_INSTANCES + 10);
+    VkDeviceSize phongObjectBufferSize = sizeof(PhongBufferObject) * 2;
 
     for (auto& frame : frames) {
         createBuffer(globalBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
@@ -975,31 +984,71 @@ void VulkanEngine::createUniformBuffers() {
                      frame.globalBufferMemory);
         vkMapMemory(device, frame.globalBufferMemory, 0, globalBufferSize, 0, &frame.globalBufferMapped);
 
+        createBuffer(modelBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                     frame.modelBuffer,
+                     frame.modelBufferMemory);
+        vkMapMemory(device, frame.modelBufferMemory, 0, modelBufferSize, 0, &frame.modelBufferMapped);
+
         createBuffer(phongObjectBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                      frame.phongObjectBuffer,
                      frame.phongObjectBufferMemory);
         vkMapMemory(device, frame.phongObjectBufferMemory, 0, phongObjectBufferSize, 0, &frame.phongObjectBufferMapped);
+    }
+}
 
-        createBuffer(texturedObjectBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     frame.texturedObjectBuffer,
-                     frame.texturedObjectBufferMemory);
-        vkMapMemory(device, frame.texturedObjectBufferMemory, 0, texturedObjectBufferSize, 0,
-                    &frame.texturedObjectBufferMapped);
+void VulkanEngine::populateUniformBuffers() const {
+    PhongBufferObject blueObjectUbo{};
+    blueObjectUbo.ambientColor = glm::vec3(0.05f, 0.05f, 0.05f);
+    blueObjectUbo.diffuseColor = glm::vec3(0.0f, 0.5f, 0.9f);
+    blueObjectUbo.specularColor = glm::vec3(1.0f, 1.0f, 1.0f);
+    blueObjectUbo.shininess = 32.0f;
+
+    PhongBufferObject redObjectUbo{};
+    redObjectUbo.ambientColor = glm::vec3(0.05f, 0.05f, 0.05f);
+    redObjectUbo.diffuseColor = glm::vec3(1.0f, 0.149f, 0.149f);
+    redObjectUbo.specularColor = glm::vec3(1.0f, 1.0f, 1.0f);
+    redObjectUbo.shininess = 32.0f;
+
+    std::array phongUbos {blueObjectUbo, redObjectUbo};
+
+    std::vector<ModelBufferObject> modelBuffers;
+
+    const auto planeTransform = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)),
+                                         glm::vec3(5.0f));
+    ModelBufferObject planeObj{
+        .normalMatrix = glm::transpose(glm::inverse(planeTransform)),
+        .model = planeTransform
+    };
+    modelBuffers.push_back(planeObj);
+
+    constexpr float HALF_SPAN = 10.f;
+    for (int i = 0; i < MODEL_INSTANCES; i++) {
+        ModelBufferObject obj {
+            .normalMatrix = glm::transpose(glm::inverse(glm::mat4(1.0f))),
+            .model = glm::translate(glm::mat4(1.0f), glm::vec3(randFloat(-HALF_SPAN, HALF_SPAN), randFloat(-HALF_SPAN, HALF_SPAN), randFloat(-HALF_SPAN, HALF_SPAN)))
+        };
+        modelBuffers.push_back(obj);
+    }
+
+    for (const auto& frame : frames) {
+        memcpy(frame.phongObjectBufferMapped, phongUbos.data(),
+               sizeof(PhongBufferObject) * phongUbos.size());
+        memcpy(frame.modelBufferMapped, modelBuffers.data(), sizeof(ModelBufferObject) * modelBuffers.size());
     }
 }
 
 void VulkanEngine::createDescriptorPool() {
     std::vector<VkDescriptorPoolSize> poolSizes = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT)},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 2},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 4},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 2}
     };
 
     VkDescriptorPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 4,
+        .maxSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 5,
         .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
         .pPoolSizes = poolSizes.data()
     };
@@ -1018,6 +1067,16 @@ void VulkanEngine::createDescriptorSets() {
             .pSetLayouts = &globalDescriptorSetLayout,
         };
         if (vkAllocateDescriptorSets(device, &globalSetAlloc, &frame.globalDescriptorSet) != VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate descriptor sets!");
+        }
+
+        VkDescriptorSetAllocateInfo modelSetAlloc{
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = descriptorPool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &modelDescriptorSetLayout,
+        };
+        if (vkAllocateDescriptorSets(device, &modelSetAlloc, &frame.modelDescriptorSet) != VK_SUCCESS) {
             throw std::runtime_error("failed to allocate descriptor sets!");
         }
 
@@ -1074,12 +1133,35 @@ void VulkanEngine::createDescriptorSets() {
             vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
         }
 
+        // Model descriptor set
+        {
+            VkDescriptorBufferInfo bufferInfo{
+                .buffer = frame.modelBuffer,
+                .offset = 0,
+                .range = sizeof(ModelBufferObject)
+            };
+
+            VkWriteDescriptorSet descriptorWrite{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = frame.modelDescriptorSet,
+                .dstBinding = 0,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+                .pImageInfo = nullptr, // Optional
+                .pBufferInfo = &bufferInfo,
+                .pTexelBufferView = nullptr // Optional
+            };
+
+            vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
+        }
+
         // Phong descriptor set
         {
             VkDescriptorBufferInfo bufferInfo{
                 .buffer = frame.phongObjectBuffer,
                 .offset = 0,
-                .range = sizeof(PhongObjectBufferObject)
+                .range = sizeof(PhongBufferObject)
             };
 
             VkWriteDescriptorSet descriptorWrite{
@@ -1099,12 +1181,6 @@ void VulkanEngine::createDescriptorSets() {
 
         // Textured descriptor set
         {
-            VkDescriptorBufferInfo bufferInfo{
-                .buffer = frame.texturedObjectBuffer,
-                .offset = 0,
-                .range = sizeof(TexturedObjectBufferObject)
-            };
-
             VkDescriptorImageInfo albedoInfo{
                 .sampler = textureSampler,
                 .imageView = textureAlbedoView,
@@ -1117,24 +1193,12 @@ void VulkanEngine::createDescriptorSets() {
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             };
 
-            std::array<VkWriteDescriptorSet, 3> descriptorWrites{};
+            std::array<VkWriteDescriptorSet, 2> descriptorWrites{};
 
             descriptorWrites[0] = {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = frame.texturedObjectDescriptorSet,
                 .dstBinding = 0,
-                .dstArrayElement = 0,
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
-                .pImageInfo = nullptr, // Optional
-                .pBufferInfo = &bufferInfo,
-                .pTexelBufferView = nullptr // Optional
-            };
-
-            descriptorWrites[1] = {
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = frame.texturedObjectDescriptorSet,
-                .dstBinding = 1,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -1143,10 +1207,10 @@ void VulkanEngine::createDescriptorSets() {
                 .pTexelBufferView = nullptr // Optional
             };
 
-            descriptorWrites[2] = {
+            descriptorWrites[1] = {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = frame.texturedObjectDescriptorSet,
-                .dstBinding = 2,
+                .dstBinding = 1,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -1794,7 +1858,7 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
 
     VkCommandBufferBeginInfo beginInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = 0, // Optional
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr // Optional
     };
     if (vkBeginCommandBuffer(currentFrame.commandBuffer, &beginInfo) != VK_SUCCESS) {
@@ -1840,6 +1904,33 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
     };
     vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
 
+    uint32_t modelOffset = 0;
+
+    //***************************************************************************
+    // Textured Pipeline
+
+    vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipeline);
+
+    vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 0, 1,
+                            &currentFrame.globalDescriptorSet, 0, nullptr);
+
+    // Draw Plane
+    {
+        VkBuffer vertexBuffers[] = {planeVertexBuffer};
+        VkDeviceSize vertexOffset = 0;
+        vkCmdBindVertexBuffers(currentFrame.commandBuffer, 0, 1, vertexBuffers, &vertexOffset);
+        vkCmdBindIndexBuffer(currentFrame.commandBuffer, planeIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
+
+
+        uint32_t descriptorOffset = 0;
+        VkDescriptorSet sets[] = {currentFrame.texturedObjectDescriptorSet, currentFrame.modelDescriptorSet};
+        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 1,
+                                2, sets, 1, &descriptorOffset);
+
+        vkCmdDrawIndexed(currentFrame.commandBuffer, 6, 1, 0, 0, 0);
+        modelOffset += sizeof(ModelBufferObject);
+    }
+
     //***************************************************************************
     // Phong Pipeline
 
@@ -1855,33 +1946,29 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
         vkCmdBindVertexBuffers(currentFrame.commandBuffer, 0, 1, vertexBuffers, offsets);
         vkCmdBindIndexBuffer(currentFrame.commandBuffer, modelIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
 
-        uint32_t offset = 0;
+        uint32_t materialOffset = 0;
         vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 1, 1,
-                                &currentFrame.phongObjectDescriptorSet, 1, &offset);
+                                &currentFrame.phongObjectDescriptorSet, 1, &materialOffset);
 
-        vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(modelData.indices.size()), 1, 0, 0, 0);
-    }
+        for (int i = 0; i < MODEL_INSTANCES/2; i++) {
+            vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 2, 1,
+                                    &currentFrame.modelDescriptorSet, 1, &modelOffset);
 
-    //***************************************************************************
-    // Textured Pipeline
+            vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(primaryMesh.getIndices().size()), 1, 0, 0, 0);
+            modelOffset += sizeof(ModelBufferObject);
+        }
 
-    vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipeline);
+        materialOffset += sizeof(PhongBufferObject);
+        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 1, 1,
+                                &currentFrame.phongObjectDescriptorSet, 1, &materialOffset);
 
-    vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 0, 1,
-                            &currentFrame.globalDescriptorSet, 0, nullptr);
+        for (int i = 0; i < MODEL_INSTANCES/2; i++) {
+            vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 2, 1,
+                                    &currentFrame.modelDescriptorSet, 1, &modelOffset);
 
-    // Draw Plane
-    {
-        VkBuffer vertexBuffers[] = {planeVertexBuffer};
-        VkDeviceSize offsets[] = {0};
-        vkCmdBindVertexBuffers(currentFrame.commandBuffer, 0, 1, vertexBuffers, offsets);
-        vkCmdBindIndexBuffer(currentFrame.commandBuffer, planeIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
-
-        uint32_t offset = 0;
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 1,
-                                1, &currentFrame.texturedObjectDescriptorSet, 1, &offset);
-
-        vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(PLANE_DATA.indices.size()), 1, 0, 0, 0);
+            vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(primaryMesh.getIndices().size()), 1, 0, 0, 0);
+            modelOffset += sizeof(ModelBufferObject);
+        }
     }
 
     //***************************************************************************
@@ -2064,7 +2151,7 @@ void VulkanEngine::endSingleTimeCommands(VkCommandBuffer commandBuffer) const {
 
 void VulkanEngine::setupScene() {
     camera = new ArcBallCamera();
-    camera->setRadius(3.0f);
+    camera->setRadius(25.0f);
     camera->setLookAtPoint(glm::vec3(0.0f));
     camera->setTheta(glm::pi<float>());
     camera->setPhi(glm::pi<float>() / 1.5f);
@@ -2121,7 +2208,7 @@ void VulkanEngine::drawFrame() {
     recordCommandBuffer(imageIndex);
 
     clearText();
-    addText(fmt::format("GPU time: {:.3g}ms", currentFrame.timeQueryResult * NS_TO_MS), {0, 0}, {1.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    addText(fmt::format("GPU time: {:.3g}ms", currentFrame.timeQueryResult * NS_TO_MS), {0, 0}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     uploadText();
 
     updateUniformBuffer();
@@ -2203,33 +2290,6 @@ void VulkanEngine::updateUniformBuffer() const {
         .lightColor = glm::vec3(0.5f)
     };
     memcpy(currentFrame.globalBufferMapped, &globalUbo, sizeof(globalUbo));
-
-    PhongObjectBufferObject blueObjectUbo{};
-    blueObjectUbo.model = glm::mat4(1.0f);
-    blueObjectUbo.normalMatrix = glm::transpose(glm::inverse(blueObjectUbo.model));
-    blueObjectUbo.ambientColor = glm::vec3(0.05f, 0.05f, 0.05f);
-    blueObjectUbo.diffuseColor = glm::vec3(0.0f, 0.5f, 0.9f);
-    blueObjectUbo.specularColor = glm::vec3(1.0f, 1.0f, 1.0f);
-    blueObjectUbo.shininess = 32.0f;
-
-    PhongObjectBufferObject redObjectUbo{};
-    redObjectUbo.model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)), glm::vec3(5.0f));
-    redObjectUbo.normalMatrix = glm::transpose(glm::inverse(redObjectUbo.model));
-    redObjectUbo.ambientColor = glm::vec3(0.05f, 0.05f, 0.05f);
-    redObjectUbo.diffuseColor = glm::vec3(1.0f, 0.149f, 0.149f);
-    redObjectUbo.specularColor = glm::vec3(1.0f, 1.0f, 1.0f);
-    redObjectUbo.shininess = 32.0f;
-
-    std::array objectUbos = {blueObjectUbo, redObjectUbo};
-    memcpy(currentFrame.phongObjectBufferMapped, objectUbos.data(),
-           sizeof(PhongObjectBufferObject) * objectUbos.size());
-
-    TexturedObjectBufferObject texturedObjectUbo{};
-    texturedObjectUbo.model = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)),
-                                         glm::vec3(5.0f));
-    texturedObjectUbo.normalMatrix = glm::transpose(glm::inverse(texturedObjectUbo.model));
-
-    memcpy(currentFrame.texturedObjectBufferMapped, &texturedObjectUbo, sizeof(TexturedObjectBufferObject));
 }
 
 void VulkanEngine::cleanup() const {
@@ -2252,16 +2312,17 @@ void VulkanEngine::cleanup() const {
         vkDestroyBuffer(device, frame.globalBuffer, nullptr);
         vkFreeMemory(device, frame.globalBufferMemory, nullptr);
 
+        vkDestroyBuffer(device, frame.modelBuffer, nullptr);
+        vkFreeMemory(device, frame.modelBufferMemory, nullptr);
+
         vkDestroyBuffer(device, frame.phongObjectBuffer, nullptr);
         vkFreeMemory(device, frame.phongObjectBufferMemory, nullptr);
-
-        vkDestroyBuffer(device, frame.texturedObjectBuffer, nullptr);
-        vkFreeMemory(device, frame.texturedObjectBufferMemory, nullptr);
     }
 
     vkDestroyDescriptorPool(device, descriptorPool, nullptr);
 
     vkDestroyDescriptorSetLayout(device, globalDescriptorSetLayout, nullptr);
+    vkDestroyDescriptorSetLayout(device, modelDescriptorSetLayout, nullptr);
     vkDestroyDescriptorSetLayout(device, phongObjectDescriptorSetLayout, nullptr);
     vkDestroyDescriptorSetLayout(device, texturedObjectDescriptorSetLayout, nullptr);
     vkDestroyDescriptorSetLayout(device, fontDescriptorSetLayout, nullptr);

@@ -2,10 +2,10 @@
 
 #include "include/global_uniforms.glsl"
 
-layout(set = 1, binding = 0) uniform TexturedObjectUniforms {
+layout(set = 2, binding = 0) uniform ModelUniforms {
     mat4 normalMatrix;
-    mat4 model;
-} object;
+    mat4 transform;
+} model;
 
 // ***** VERTEX SHADER INPUT *****
 layout(location = 0) in vec3 inPosition;
@@ -22,9 +22,9 @@ layout(location = 2) out vec2 fragTexCoord;
 
 // ***** VERTEX SHADER MAIN FUNCTION *****
 void main() {
-    fragPos = vec3(object.model * vec4(inPosition, 1.0));
-    fragNormal = mat3(object.normalMatrix) * inNormal;
+    fragPos = vec3(model.transform * vec4(inPosition, 1.0));
+    fragNormal = mat3(model.normalMatrix) * inNormal;
     fragTexCoord = inTexCoord;
 
-    gl_Position = globals.proj * globals.view * object.model * vec4(inPosition, 1.0);
+    gl_Position = globals.proj * globals.view * model.transform * vec4(inPosition, 1.0);
 }

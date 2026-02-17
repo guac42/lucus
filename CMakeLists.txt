@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(SOURCE_FILES main.cpp
         VulkanEngine.cpp
         VulkanEngine.h
-        ShapeUtils.hpp
+        Mesh.h
         Camera.hpp
         PerspectiveCamera.hpp
         ArcBallCamera.h
@@ -16,7 +16,8 @@ set(SOURCE_FILES main.cpp
         PipelineBuilder.cpp
         PipelineBuilder.h
         ShaderModule.cpp
-        ShaderModule.h)
+        ShaderModule.h
+        Mesh.cpp)
 
 # Add other dependencies (glfw, glm, etc.)
 add_subdirectory(deps)

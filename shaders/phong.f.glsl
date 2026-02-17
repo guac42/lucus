@@ -4,9 +4,6 @@
 #include "include/global_uniforms.glsl"
 
 layout(set = 1, binding = 0) uniform PhongObjectUniforms {
-    mat4 normalMatrix;
-    mat4 model;
-
     vec3 ambientColor;
     vec3 diffuseColor;
     vec3 specularColor;

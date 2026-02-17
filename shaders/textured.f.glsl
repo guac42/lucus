@@ -2,12 +2,8 @@
 
 #include "include/global_uniforms.glsl"
 
-layout(set = 1, binding = 0) uniform TexturedObjectUniforms {
-    mat4 normalMatrix;
-    mat4 model;
-} object;
-layout(set = 1, binding = 1) uniform sampler2D albedoSampler;
-layout(set = 1, binding = 2) uniform sampler2D normalSampler;
+layout(set = 1, binding = 0) uniform sampler2D albedoSampler;
+layout(set = 1, binding = 1) uniform sampler2D normalSampler;
 
 // ***** FRAGMENT SHADER INPUT *****
 layout(location = 0) in vec3 fragPos;

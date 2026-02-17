@@ -3,15 +3,10 @@
 // ***** VERTEX SHADER UNIFORMS *****
 #include "include/global_uniforms.glsl"
 
-layout(set = 1, binding = 0) uniform PhongObjectUniforms {
+layout(set = 2, binding = 0) uniform ModelUniforms {
     mat4 normalMatrix;
-    mat4 model;
-
-    vec3 ambientColor;
-    vec3 diffuseColor;
-    vec3 specularColor;
-    float shininess;
-} object;
+    mat4 transform;
+} model;
 
 // ***** VERTEX SHADER INPUT *****
 layout(location = 0) in vec3 inPosition;
@@ -27,8 +22,8 @@ layout(location = 1) out vec3 fragNormal;
 
 // ***** VERTEX SHADER MAIN FUNCTION *****
 void main() {
-    fragPos = vec3(object.model * vec4(inPosition, 1.0));
-    fragNormal = mat3(object.normalMatrix) * inNormal;
+    fragPos = vec3(model.transform * vec4(inPosition, 1.0));
+    fragNormal = mat3(model.normalMatrix) * inNormal;
 
-    gl_Position = globals.proj * globals.view * object.model * vec4(inPosition, 1.0);
+    gl_Position = globals.proj * globals.view * model.transform * vec4(inPosition, 1.0);
 }
