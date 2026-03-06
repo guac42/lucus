@@ -46,7 +46,7 @@ constexpr bool enableValidationLayers = true;
 #endif
 
 
-constexpr float NS_TO_MS = 1.f / 1000000.f;
+constexpr double NS_TO_MS = 1.0 / 1000000.0;
 
 static float randFloat(const float low, const float high) {
     return low + static_cast<float>(rand()) / (RAND_MAX/(high-low));
@@ -83,6 +83,18 @@ void DestroyDebugUtilsMessengerEXT(VkInstance instance, VkDebugUtilsMessengerEXT
     }
 }
 
+template <typename T, std::size_t S>
+void AveragedValue<T, S>::sample(T value) {
+    sum -= list[index];
+    sum += value;
+    list[index] = value;
+    index = (index + 1) % S;
+}
+
+template <typename T, std::size_t S>
+double AveragedValue<T, S>::average() const {
+    return sum / S;
+}
 
 VulkanEngine::VulkanEngine(const int width, const int height)
     : window(nullptr),
@@ -206,6 +218,13 @@ void VulkanEngine::initWindow() {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
     window = glfwCreateWindow(windowWidth, windowHeight, "VulkanEngine", nullptr, nullptr);
+    if (window == nullptr) {
+        const char* error;
+        glfwGetError(&error);
+
+        throw std::runtime_error(fmt::format("Error creating window: {}", error));
+    }
+
     glfwSetWindowUserPointer(window, this);
     glfwSetFramebufferSizeCallback(window, framebufferResizeCallback);
     glfwSetKeyCallback(window, keyCallback);
@@ -1060,55 +1079,30 @@ void VulkanEngine::createDescriptorPool() {
 
 void VulkanEngine::createDescriptorSets() {
     for (auto& frame : frames) {
-        VkDescriptorSetAllocateInfo globalSetAlloc{
+        std::array layouts = {
+            globalDescriptorSetLayout,
+            modelDescriptorSetLayout,
+            phongObjectDescriptorSetLayout,
+            texturedObjectDescriptorSetLayout,
+            fontDescriptorSetLayout
+        };
+        std::array<VkDescriptorSet, layouts.size()> descriptorSets{};
+
+        VkDescriptorSetAllocateInfo setsAlloc{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool = descriptorPool,
-            .descriptorSetCount = 1,
-            .pSetLayouts = &globalDescriptorSetLayout,
+            .descriptorSetCount = static_cast<uint32_t>(layouts.size()),
+            .pSetLayouts = layouts.data(),
         };
-        if (vkAllocateDescriptorSets(device, &globalSetAlloc, &frame.globalDescriptorSet) != VK_SUCCESS) {
+        if (vkAllocateDescriptorSets(device, &setsAlloc, descriptorSets.data()) != VK_SUCCESS) {
             throw std::runtime_error("failed to allocate descriptor sets!");
         }
 
-        VkDescriptorSetAllocateInfo modelSetAlloc{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = descriptorPool,
-            .descriptorSetCount = 1,
-            .pSetLayouts = &modelDescriptorSetLayout,
-        };
-        if (vkAllocateDescriptorSets(device, &modelSetAlloc, &frame.modelDescriptorSet) != VK_SUCCESS) {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
-
-        VkDescriptorSetAllocateInfo phongSetAlloc{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = descriptorPool,
-            .descriptorSetCount = 1,
-            .pSetLayouts = &phongObjectDescriptorSetLayout,
-        };
-        if (vkAllocateDescriptorSets(device, &phongSetAlloc, &frame.phongObjectDescriptorSet) != VK_SUCCESS) {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
-
-        VkDescriptorSetAllocateInfo texturedSetAlloc{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = descriptorPool,
-            .descriptorSetCount = 1,
-            .pSetLayouts = &texturedObjectDescriptorSetLayout,
-        };
-        if (vkAllocateDescriptorSets(device, &texturedSetAlloc, &frame.texturedObjectDescriptorSet) != VK_SUCCESS) {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
-
-        VkDescriptorSetAllocateInfo fontSetAlloc{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool = descriptorPool,
-            .descriptorSetCount = 1,
-            .pSetLayouts = &fontDescriptorSetLayout,
-        };
-        if (vkAllocateDescriptorSets(device, &fontSetAlloc, &frame.fontDescriptorSet) != VK_SUCCESS) {
-            throw std::runtime_error("failed to allocate descriptor sets!");
-        }
+        frame.globalDescriptorSet = descriptorSets[0];
+        frame.modelDescriptorSet = descriptorSets[1];
+        frame.phongObjectDescriptorSet = descriptorSets[2];
+        frame.texturedObjectDescriptorSet = descriptorSets[3];
+        frame.fontDescriptorSet = descriptorSets[4];
 
         // Global descriptor set
         {
@@ -1464,7 +1458,7 @@ void VulkanEngine::addText(const std::string& text, glm::ivec2 pos, glm::vec4 co
     float y = static_cast<float>(pos.y);
     float fbmpHeight = static_cast<float>(fontAtlasSize.y);
     float invBmpWidth = 1 / static_cast<float>(fontAtlasSize.x);
-    ssize_t indexoffset = textIndices.size();
+    size_t indexoffset = textVertices.size();
 
     for (const auto& c : text) {
         const Character& character = characters[c];
@@ -1479,20 +1473,20 @@ void VulkanEngine::addText(const std::string& text, glm::ivec2 pos, glm::vec4 co
         float v = (hraw) / fbmpHeight;
         float u1 = (float)(character.offset + character.size.x) * invBmpWidth;
 
-        FontVertex topleft = { {xpos ,ypos},{u0,v}, color };
-        FontVertex topright = { { xpos + w,ypos},{u1,v}, color };
-        FontVertex bottomleft = { { xpos,ypos + h},{u0,0.f}, color };
-        FontVertex bottomright = { {xpos + w,ypos + h},{u1,0.f}, color };
+        FontVertex topleft = { {xpos ,ypos - h},{u0,0.f}, color };
+        FontVertex topright = { { xpos + w,ypos - h},{u1,0.f}, color };
+        FontVertex bottomleft = { { xpos,ypos},{u0,v}, color };
+        FontVertex bottomright = { {xpos + w,ypos},{u1,v}, color };
         textVertices.push_back(topleft);
         textVertices.push_back(topright);
         textVertices.push_back(bottomleft);
         textVertices.push_back(bottomright);
         textIndices.push_back(indexoffset + 0);
-        textIndices.push_back(indexoffset + 1);
         textIndices.push_back(indexoffset + 2);
         textIndices.push_back(indexoffset + 1);
+        textIndices.push_back(indexoffset + 1);
+        textIndices.push_back(indexoffset + 2);
         textIndices.push_back(indexoffset + 3);
-        textIndices.push_back(indexoffset + 2);
         indexoffset += 4;
         x += (character.advance >> 6) * scale;
     }
@@ -1853,7 +1847,7 @@ const VulkanEngine::FrameData& VulkanEngine::getCurrentFrame() const {
     return frames[frameNumber % MAX_FRAMES_IN_FLIGHT];
 }
 
-void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
+void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) {
     const auto& currentFrame = getCurrentFrame();
 
     VkCommandBufferBeginInfo beginInfo{
@@ -1927,6 +1921,8 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
         vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, texturedPipelineLayout, 1,
                                 2, sets, 1, &descriptorOffset);
 
+        stats.drawCallCount++;
+        stats.triangleCount += 6 / 3;
         vkCmdDrawIndexed(currentFrame.commandBuffer, 6, 1, 0, 0, 0);
         modelOffset += sizeof(ModelBufferObject);
     }
@@ -1954,6 +1950,8 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
             vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 2, 1,
                                     &currentFrame.modelDescriptorSet, 1, &modelOffset);
 
+            stats.drawCallCount++;
+            stats.triangleCount += primaryMesh.getIndices().size() / 3;
             vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(primaryMesh.getIndices().size()), 1, 0, 0, 0);
             modelOffset += sizeof(ModelBufferObject);
         }
@@ -1966,6 +1964,8 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
             vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, phongPipelineLayout, 2, 1,
                                     &currentFrame.modelDescriptorSet, 1, &modelOffset);
 
+            stats.drawCallCount++;
+            stats.triangleCount += primaryMesh.getIndices().size() / 3;
             vkCmdDrawIndexed(currentFrame.commandBuffer, static_cast<uint32_t>(primaryMesh.getIndices().size()), 1, 0, 0, 0);
             modelOffset += sizeof(ModelBufferObject);
         }
@@ -2003,6 +2003,11 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) const {
 }
 
 void VulkanEngine::fetchRenderTimeResult() {
+    // The first set of frames won't have any previous results
+    if (frameNumber < MAX_FRAMES_IN_FLIGHT) [[unlikely]] {
+        return;
+    }
+
     const auto& currentFrame = getCurrentFrame();
     uint64_t timestamps[2];
 
@@ -2022,7 +2027,7 @@ void VulkanEngine::fetchRenderTimeResult() {
         return;
     }
     if (result == VK_SUCCESS) {
-        frames[currentFrame.frameIndex].timeQueryResult = (timestamps[1] - timestamps[0]) * physicalDeviceProperties.limits.timestampPeriod;
+        stats.frameTimeGPU.sample((timestamps[1] - timestamps[0]) * physicalDeviceProperties.limits.timestampPeriod * NS_TO_MS);
     } else {
         throw std::runtime_error("Failed to receive query results!");
     }
@@ -2176,8 +2181,15 @@ bool VulkanEngine::checkDeviceExtensionSupport(VkPhysicalDevice device) {
 
 void VulkanEngine::mainLoop() {
     while (!glfwWindowShouldClose(window)) {
+        const double start = glfwGetTime();
+
         glfwPollEvents();
         drawFrame();
+
+        const double end = glfwGetTime();
+        const double elapsed = (end - start) * 1000.0;
+
+        stats.frameTimeCPU.sample(elapsed);
     }
 
     vkDeviceWaitIdle(device);
@@ -2204,46 +2216,50 @@ void VulkanEngine::drawFrame() {
     // Only reset the fence if we are submitting work
     vkResetFences(device, 1, &currentFrame.inFlightFence);
 
+    stats.drawCallCount = 0;
+    stats.triangleCount = 0;
+
     vkResetCommandBuffer(currentFrame.commandBuffer, /*VkCommandBufferResetFlagBits*/ 0);
     recordCommandBuffer(imageIndex);
 
     clearText();
-    addText(fmt::format("GPU time: {:.3g}ms", currentFrame.timeQueryResult * NS_TO_MS), {0, 0}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    addText(fmt::format("GPU time: {:.3g}ms", stats.frameTimeGPU.average()), {0, 16}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    addText(fmt::format("CPU time: {:.3g}ms", stats.frameTimeCPU.average()), {0, 32}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    addText(fmt::format("Triangles: {}", stats.triangleCount), {0, 48}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    addText(fmt::format("Draw calls: {}", stats.drawCallCount), {0, 64}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     uploadText();
 
     updateUniformBuffer();
 
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-
     VkSemaphore waitSemaphores[] = {currentFrame.imageAvailableSemaphore};
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-    submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = waitSemaphores;
-    submitInfo.pWaitDstStageMask = waitStages;
-
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &currentFrame.commandBuffer;
-
     VkSemaphore signalSemaphores[] = {renderFinishedSemaphores[imageIndex]};
-    submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores = signalSemaphores;
+
+    VkSubmitInfo submitInfo{
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = waitSemaphores,
+        .pWaitDstStageMask = waitStages,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &currentFrame.commandBuffer,
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = signalSemaphores,
+    };
 
     if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, currentFrame.inFlightFence) != VK_SUCCESS) {
         throw std::runtime_error("failed to submit draw command buffer!");
     }
 
-    VkPresentInfoKHR presentInfo{};
-    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-
-    presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores = signalSemaphores;
-
     VkSwapchainKHR swapChains[] = {swapChain};
-    presentInfo.swapchainCount = 1;
-    presentInfo.pSwapchains = swapChains;
 
-    presentInfo.pImageIndices = &imageIndex;
+    VkPresentInfoKHR presentInfo{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = signalSemaphores,
+        .swapchainCount = 1,
+        .pSwapchains = swapChains,
+        .pImageIndices = &imageIndex
+    };
 
     result = vkQueuePresentKHR(presentQueue, &presentInfo);
 
@@ -2258,31 +2274,15 @@ void VulkanEngine::drawFrame() {
 }
 
 void VulkanEngine::updateUniformBuffer() const {
-    static auto startTime = std::chrono::high_resolution_clock::now();
+    /*static auto startTime = std::chrono::high_resolution_clock::now();
 
     auto currentTime = std::chrono::high_resolution_clock::now();
-    float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
+    float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();*/
 
     const auto& currentFrame = getCurrentFrame();
 
-    /*UniformBufferObject ubo{};
-
-    ubo.model = glm::mat4(1.0f);
-    ubo.normalMatrix = glm::transpose(glm::inverse(ubo.model));
-
-    ubo.view = camera->getViewMatrix();
-    ubo.proj = camera->getProjectionMatrix();
-    ubo.camera = camera->getPosition();
-
-    ubo.lightDir = glm::vec3(-1.0f);
-    ubo.lightColor = glm::vec3(0.5f);
-
-    ubo.ambientColor = glm::vec3(0.05f, 0.05f, 0.05f);
-    ubo.diffuseColor = glm::vec3(0.0f, 0.5f, 0.9f);
-    ubo.specularColor = glm::vec3(1.0f, 1.0f, 1.0f);*/
-
     GlobalBufferObject globalUbo{
-        .screenProj = glm::ortho(0.0f, static_cast<float>(windowWidth), static_cast<float>(windowHeight), 0.0f),
+        .screenProj = glm::ortho(0.0f, static_cast<float>(windowWidth), 0.0f, static_cast<float>(windowHeight)),
         .view = camera->getViewMatrix(),
         .proj = camera->getProjectionMatrix(),
         .camera = camera->getPosition(),

@@ -1,7 +1,7 @@
 #ifndef START_VULKANENGINE_H
 #define START_VULKANENGINE_H
 
-#define GLFW_INCLUDE_VULKAN
+#include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
 
 #include <optional>
@@ -11,7 +11,6 @@
 
 #include <glm/glm.hpp>
 
-#include "ArcBallCamera.h"
 #include "ArcBallCamera.h"
 #include "PerspectiveCamera.hpp"
 #include "Mesh.h"
@@ -23,6 +22,18 @@ constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
 constexpr uint32_t MODEL_INSTANCES = 500;
 const std::string MODEL_PATH = "assets/models/torus.obj";
+
+template<typename T, std::size_t Samples = 5>
+class AveragedValue {
+    std::size_t index{};
+    double sum{};
+    std::array<T, Samples> list{};
+
+public:
+    void sample(T value);
+
+    [[nodiscard]] double average() const;
+};
 
 struct alignas(64) GlobalBufferObject {
     alignas(16) glm::mat4 screenProj;
@@ -95,9 +106,6 @@ private:
 
         VkCommandBuffer commandBuffer;
 
-        /// The render time of the last frame in nanoseconds
-        uint64_t timeQueryResult;
-
         VkBuffer globalBuffer;
         VkDeviceMemory globalBufferMemory;
         void* globalBufferMapped;
@@ -115,6 +123,16 @@ private:
         VkDescriptorSet phongObjectDescriptorSet;
         VkDescriptorSet texturedObjectDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
+    };
+
+    struct EngineStats {
+        /// The render time of the last frame in milliseconds
+        AveragedValue<float, 50> frameTimeGPU;
+        /// The time it took to record the last frame on the CPU
+        AveragedValue<float, 50> frameTimeCPU;
+        // These aren't averaged because they're fairly constant
+        uint32_t triangleCount;
+        uint32_t drawCallCount;
     };
 
     void initWindow();
@@ -225,7 +243,7 @@ private:
 
     [[nodiscard]] const FrameData& getCurrentFrame() const;
 
-    void recordCommandBuffer(uint32_t imageIndex) const;
+    void recordCommandBuffer(uint32_t imageIndex);
 
     void fetchRenderTimeResult();
 
@@ -387,6 +405,8 @@ private:
     size_t textIndexBufferCapacity;
     VkBuffer textIndexBuffer;
     VkDeviceMemory textIndexBufferMemory;
+
+    EngineStats stats;
 
     //***************************************************************************
     // Scene Members

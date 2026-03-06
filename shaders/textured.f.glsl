@@ -32,7 +32,7 @@ void main() {
     vec3 reflectVector = reflect(-lightVector, normalVector);
     float spec = pow(max(dot(viewVector, reflectVector), 0.0), 16.0);
     // combine
-    vec3 ambient = 0.05 * diffuseColor;
+    vec3 ambient = 0.1 * diffuseColor;
     vec3 diffuse = globals.lightColor * diff * diffuseColor;
     vec3 specular = globals.lightColor * spec * diffuseColor;
 
