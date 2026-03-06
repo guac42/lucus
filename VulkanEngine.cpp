@@ -745,6 +745,9 @@ void VulkanEngine::createDescriptorSetLayout() {
 void VulkanEngine::createPipelines() {
     VulkanUtils::logger()->debug("Creating graphics pipelines");
 
+    // Common model vertex shader
+    ShaderModule commonVertModule = ShaderModule::fromFile("shaders/common.v.spv", device);
+
     // Common pipeline settings
     auto attributeDescriptions = Mesh::Vertex::getAttributeDescriptions();
     PipelineBuilder pipelineBuilder = PipelineBuilder()
@@ -757,11 +760,10 @@ void VulkanEngine::createPipelines() {
 
     // Phong Pipeline
     {
-        ShaderModule vertModule = ShaderModule::fromFile("shaders/phong.v.spv", device);
         ShaderModule fragModule = ShaderModule::fromFile("shaders/phong.f.spv", device);
 
         auto pipeline = pipelineBuilder
-            .addShaderStage(vertModule.getStageCreateInfo())
+            .addShaderStage(commonVertModule.getStageCreateInfo())
             .addShaderStage(fragModule.getStageCreateInfo())
             .addDescriptorSetLayout(globalDescriptorSetLayout)
             .addDescriptorSetLayout(phongObjectDescriptorSetLayout)
@@ -772,7 +774,6 @@ void VulkanEngine::createPipelines() {
         phongPipelineLayout = pipeline.layout;
 
         fragModule.destroy(device);
-        vertModule.destroy(device);
     }
 
     // Preserve common pipeline settings
@@ -782,11 +783,10 @@ void VulkanEngine::createPipelines() {
 
     // Textured Pipeline
     {
-        ShaderModule vertModule = ShaderModule::fromFile("shaders/textured.v.spv", device);
         ShaderModule fragModule = ShaderModule::fromFile("shaders/textured.f.spv", device);
 
         auto pipeline = pipelineBuilder
-            .addShaderStage(vertModule.getStageCreateInfo())
+            .addShaderStage(commonVertModule.getStageCreateInfo())
             .addShaderStage(fragModule.getStageCreateInfo())
             .addDescriptorSetLayout(globalDescriptorSetLayout)
             .addDescriptorSetLayout(texturedObjectDescriptorSetLayout)
@@ -797,7 +797,6 @@ void VulkanEngine::createPipelines() {
         texturedPipelineLayout = pipeline.layout;
 
         fragModule.destroy(device);
-        vertModule.destroy(device);
     }
 
     // Clear all pipeline settings
@@ -831,6 +830,8 @@ void VulkanEngine::createPipelines() {
         fragModule.destroy(device);
         vertModule.destroy(device);
     }
+
+    commonVertModule.destroy(device);
 }
 
 void VulkanEngine::createFramebuffers() {
