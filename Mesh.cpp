@@ -22,9 +22,9 @@ glm::vec3 evaluateTrefoil(const float s, const float t) {
     const float z = c * glm::sin(1.5f * u);
 
     glm::vec3 dv;
-    dv.x = -1.5f * b * sin(1.5f * u) * cos(u) - (a + b * cos(1.5f * u)) * sin(u);
-    dv.y = -1.5f * b * sin(1.5f * u) * sin(u) + (a + b * cos(1.5f * u)) * cos(u);
-    dv.z = 1.5f * c * cos(1.5f * u);
+    dv.x = -1.5f * b * glm::sin(1.5f * u) * glm::cos(u) - (a + b * glm::cos(1.5f * u)) * glm::sin(u);
+    dv.y = -1.5f * b * glm::sin(1.5f * u) * glm::sin(u) + (a + b * glm::cos(1.5f * u)) * glm::cos(u);
+    dv.z = 1.5f * c * glm::cos(1.5f * u);
 
     const glm::vec3 q = glm::normalize( dv );
     const glm::vec3 qvn = glm::normalize( glm::vec3(q.y, -q.x, 0) );
@@ -78,7 +78,7 @@ Mesh Mesh::trefoil() {
     constexpr int SLICES = 128;
     constexpr int STACKS = 32;
     constexpr int VERTEX_COUNT = SLICES * STACKS;
-    constexpr int INDEX_COUNT = VERTEX_COUNT * 6;
+    constexpr int INDEX_COUNT = VERTEX_COUNT * 6 + 1;
 
     Mesh mesh;
     mesh.vertices.reserve(VERTEX_COUNT);
