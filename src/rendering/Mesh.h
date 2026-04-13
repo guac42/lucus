@@ -1,5 +1,5 @@
-#ifndef START_MESH_H
-#define START_MESH_H
+#ifndef LUCUS_MESH_H
+#define LUCUS_MESH_H
 
 #include <array>
 #include <vector>
@@ -44,4 +44,4 @@ struct std::hash<Mesh::Vertex> {
     std::size_t operator()(const Mesh::Vertex& vertex) const noexcept;
 };
 
-#endif //START_MESH_H
+#endif //LUCUS_MESH_H

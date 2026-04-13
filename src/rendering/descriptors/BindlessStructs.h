@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_BINDLESSSTRUCTS_H
-#define VULKANENGINE_BINDLESSSTRUCTS_H
+#ifndef LUCUS_BINDLESSSTRUCTS_H
+#define LUCUS_BINDLESSSTRUCTS_H
 
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -34,4 +34,4 @@ struct DrawData {
     // Total: 16 bytes
 };
 
-#endif //VULKANENGINE_BINDLESSSTRUCTS_H
+#endif //LUCUS_BINDLESSSTRUCTS_H

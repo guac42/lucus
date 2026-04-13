@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_TEXTUREREGISTRY_H
-#define VULKANENGINE_TEXTUREREGISTRY_H
+#ifndef LUCUS_TEXTUREREGISTRY_H
+#define LUCUS_TEXTUREREGISTRY_H
 
 #include <vulkan/vulkan.h>
 #include <vector>
@@ -70,4 +70,4 @@ private:
     uint32_t lastUpdatedCount = 0;
 };
 
-#endif //VULKANENGINE_TEXTUREREGISTRY_H
+#endif //LUCUS_TEXTUREREGISTRY_H

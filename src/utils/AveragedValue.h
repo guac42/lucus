@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_AVERAGEDVALUE_H
-#define VULKANENGINE_AVERAGEDVALUE_H
+#ifndef LUCUS_AVERAGEDVALUE_H
+#define LUCUS_AVERAGEDVALUE_H
 
 #include <array>
 
@@ -30,4 +30,4 @@ double AveragedValue<T, S>::average() const {
 }
 
 
-#endif //VULKANENGINE_AVERAGEDVALUE_H
+#endif //LUCUS_AVERAGEDVALUE_H

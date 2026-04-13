@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_VULKANBUFFER_H
-#define VULKANENGINE_VULKANBUFFER_H
+#ifndef LUCUS_VULKANBUFFER_H
+#define LUCUS_VULKANBUFFER_H
 
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
@@ -43,4 +43,4 @@ namespace VulkanBuffer {
     }
 }
 
-#endif //VULKANENGINE_VULKANBUFFER_H
+#endif //LUCUS_VULKANBUFFER_H

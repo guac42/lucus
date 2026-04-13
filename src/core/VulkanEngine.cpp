@@ -144,7 +144,7 @@ void VulkanEngine::initWindow() {
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
-    window = glfwCreateWindow(windowWidth, windowHeight, "VulkanEngine", nullptr, nullptr);
+    window = glfwCreateWindow(windowWidth, windowHeight, "Lucus", nullptr, nullptr);
     if (window == nullptr) {
         const char* error;
         glfwGetError(&error);
@@ -277,9 +277,9 @@ void VulkanEngine::createInstance() {
     // Set application info
     VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "Vulkan Engine",
+        .pApplicationName = "Lucus",
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-        .pEngineName = "No Engine",
+        .pEngineName = "Lucus Engine",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
         .apiVersion = VK_API_VERSION_1_3
     };

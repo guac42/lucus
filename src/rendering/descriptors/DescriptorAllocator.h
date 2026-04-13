@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_DESCRIPTORALLOCATOR_H
-#define VULKANENGINE_DESCRIPTORALLOCATOR_H
+#ifndef LUCUS_DESCRIPTORALLOCATOR_H
+#define LUCUS_DESCRIPTORALLOCATOR_H
 
 #include <vulkan/vulkan.h>
 #include <vector>
@@ -31,4 +31,4 @@ private:
     uint32_t setsPerPool = 0;
 };
 
-#endif //VULKANENGINE_DESCRIPTORALLOCATOR_H
+#endif //LUCUS_DESCRIPTORALLOCATOR_H

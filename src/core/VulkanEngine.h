@@ -1,5 +1,5 @@
-#ifndef START_VULKANENGINE_H
-#define START_VULKANENGINE_H
+#ifndef LUCUS_VULKANENGINE_H
+#define LUCUS_VULKANENGINE_H
 
 #include <functional>
 #include <vulkan/vulkan.h>
@@ -30,7 +30,7 @@ constexpr uint32_t HEIGHT = 600;
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-constexpr uint32_t MODEL_INSTANCES = 12000;
+constexpr uint32_t MODEL_INSTANCES = 1000;
 const std::string MODEL_PATH = "assets/models/torus.obj";
 
 struct alignas(64) GlobalBufferObject {
@@ -328,4 +328,4 @@ private:
 };
 
 
-#endif //START_VULKANENGINE_H
+#endif //LUCUS_VULKANENGINE_H

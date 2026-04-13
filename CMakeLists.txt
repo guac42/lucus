@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
-project(VulkanEngine)
+project(Lucus)
 
 find_package(Vulkan REQUIRED)
 # Remaining dependencies are added in "deps" subdirectory
@@ -48,7 +48,6 @@ add_custom_command(
 )
 
 include_directories(${Vulkan_INCLUDE_DIRS})
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(${PROJECT_NAME} ${SOURCE_FILES} shaders)
 

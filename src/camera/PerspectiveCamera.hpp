@@ -1,5 +1,5 @@
-#ifndef START_PERSPECTIVECAMERA_H
-#define START_PERSPECTIVECAMERA_H
+#ifndef LUCUS_PERSPECTIVECAMERA_H
+#define LUCUS_PERSPECTIVECAMERA_H
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -62,4 +62,4 @@ inline void PerspectiveCamera::mUpdateProjectionMatrix() {
     mProjectionMatrix[1][1] *= -1;
 }
 
-#endif //START_PERSPECTIVECAMERA_H
+#endif //LUCUS_PERSPECTIVECAMERA_H

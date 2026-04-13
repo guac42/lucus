@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_DESCRIPTORWRITER_H
-#define VULKANENGINE_DESCRIPTORWRITER_H
+#ifndef LUCUS_DESCRIPTORWRITER_H
+#define LUCUS_DESCRIPTORWRITER_H
 
 #include <vulkan/vulkan.h>
 #include <deque>
@@ -38,4 +38,4 @@ private:
     std::vector<VkWriteDescriptorSet>  writes;
 };
 
-#endif //VULKANENGINE_DESCRIPTORWRITER_H
+#endif //LUCUS_DESCRIPTORWRITER_H

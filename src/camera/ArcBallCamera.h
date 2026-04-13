@@ -1,5 +1,5 @@
-#ifndef START_ARCBALLCAMERA_H
-#define START_ARCBALLCAMERA_H
+#ifndef LUCUS_ARCBALLCAMERA_H
+#define LUCUS_ARCBALLCAMERA_H
 
 #include "PerspectiveCamera.hpp"
 
@@ -42,4 +42,4 @@ inline void ArcBallCamera::moveBackward(float movementFactor) {
     recomputeOrientation();
 }
 
-#endif //START_ARCBALLCAMERA_H
+#endif //LUCUS_ARCBALLCAMERA_H

@@ -1,5 +1,5 @@
-#ifndef START_VULKANUTILS_HPP
-#define START_VULKANUTILS_HPP
+#ifndef LUCUS_VULKANUTILS_HPP
+#define LUCUS_VULKANUTILS_HPP
 
 #include <vector>
 #include <fstream>
@@ -55,4 +55,4 @@ std::optional<std::vector<T>> VulkanUtils::readFile(const std::string& filePath)
     return buffer;
 }
 
-#endif //START_VULKANUTILS_HPP
+#endif //LUCUS_VULKANUTILS_HPP

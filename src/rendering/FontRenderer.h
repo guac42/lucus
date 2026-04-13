@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_FONTRENDERER_H
-#define VULKANENGINE_FONTRENDERER_H
+#ifndef LUCUS_FONTRENDERER_H
+#define LUCUS_FONTRENDERER_H
 
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
@@ -87,4 +87,4 @@ private:
     VkPipeline            pipeline            = VK_NULL_HANDLE;
 };
 
-#endif //VULKANENGINE_FONTRENDERER_H
+#endif //LUCUS_FONTRENDERER_H

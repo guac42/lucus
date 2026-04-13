@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_SHADERMODULE_H
-#define VULKANENGINE_SHADERMODULE_H
+#ifndef LUCUS_SHADERMODULE_H
+#define LUCUS_SHADERMODULE_H
 #include <string>
 #include <vector>
 
@@ -35,4 +35,4 @@ private:
 };
 
 
-#endif //VULKANENGINE_SHADERMODULE_H
+#endif //LUCUS_SHADERMODULE_H

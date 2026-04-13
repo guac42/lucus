@@ -1,5 +1,5 @@
-#ifndef START_CAMERA_H
-#define START_CAMERA_H
+#ifndef LUCUS_CAMERA_H
+#define LUCUS_CAMERA_H
 
 #include <glm/glm.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -125,4 +125,4 @@ inline void Camera::_clampCameraPhi()
     if (mCameraPhi >= glm::pi<float>()) mCameraPhi = glm::pi<float>() - 0.001f;
 }
 
-#endif //START_CAMERA_H
+#endif //LUCUS_CAMERA_H

@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_VULKANIMAGE_H
-#define VULKANENGINE_VULKANIMAGE_H
+#ifndef LUCUS_VULKANIMAGE_H
+#define LUCUS_VULKANIMAGE_H
 
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
@@ -37,4 +37,4 @@ namespace VulkanImage {
                       const void* data, VkDeviceSize size);
 }
 
-#endif //VULKANENGINE_VULKANIMAGE_H
+#endif //LUCUS_VULKANIMAGE_H

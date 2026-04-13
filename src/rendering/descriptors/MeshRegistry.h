@@ -1,5 +1,5 @@
-#ifndef VULKANENGINE_MESHREGISTRY_H
-#define VULKANENGINE_MESHREGISTRY_H
+#ifndef LUCUS_MESHREGISTRY_H
+#define LUCUS_MESHREGISTRY_H
 
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
@@ -37,4 +37,4 @@ private:
     uint32_t nextIndexOffset = 0;
 };
 
-#endif //VULKANENGINE_MESHREGISTRY_H
+#endif //LUCUS_MESHREGISTRY_H
