@@ -24,7 +24,9 @@ public:
     VkPipelineDepthStencilStateCreateInfo _depthStencilInfo;
     VkPipelineColorBlendAttachmentState _colorBlendAttachment;
     std::vector<VkDescriptorSetLayout> _descriptorSetLayouts;
-    VkRenderPass _renderPass;
+    std::vector<VkPushConstantRange>   _pushConstantRanges;
+    VkFormat _colorFormat;
+    VkFormat _depthFormat;
 
     /**
      * A Vulkan graphics pipeline builder.
@@ -38,7 +40,7 @@ public:
      *   - Depth test: Disabled
      *   - Blending: None
      *   - Descriptor set layouts: None
-     *   - Render pass: None
+     *   - Color/depth formats: VK_FORMAT_UNDEFINED
      */
     PipelineBuilder();
 
@@ -74,7 +76,10 @@ public:
     [[maybe_unused]] PipelineBuilder& disableBlending();
     [[maybe_unused]] PipelineBuilder& addDescriptorSetLayout(VkDescriptorSetLayout layout);
     [[maybe_unused]] PipelineBuilder& clearDescriptorSetLayouts();
-    [[maybe_unused]] PipelineBuilder& setRenderPass(VkRenderPass renderPass);
+    [[maybe_unused]] PipelineBuilder& addPushConstantRange(const VkPushConstantRange& range);
+    [[maybe_unused]] PipelineBuilder& clearPushConstantRanges();
+    [[maybe_unused]] PipelineBuilder& setColorFormat(VkFormat format);
+    [[maybe_unused]] PipelineBuilder& setDepthFormat(VkFormat format);
 };
 
 

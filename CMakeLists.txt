@@ -6,18 +6,35 @@ find_package(Vulkan REQUIRED)
 
 set(CMAKE_CXX_STANDARD 20)
 set(SOURCE_FILES main.cpp
-        VulkanEngine.cpp
-        VulkanEngine.h
-        Mesh.h
-        Camera.hpp
-        PerspectiveCamera.hpp
-        ArcBallCamera.h
-        VulkanUtils.hpp
-        PipelineBuilder.cpp
-        PipelineBuilder.h
-        ShaderModule.cpp
-        ShaderModule.h
-        Mesh.cpp)
+        src/core/VulkanEngine.cpp
+        src/core/VulkanEngine.h
+        src/rendering/Mesh.h
+        src/camera/Camera.hpp
+        src/camera/PerspectiveCamera.hpp
+        src/camera/ArcBallCamera.h
+        src/utils/VulkanUtils.h
+        src/utils/VulkanUtils.cpp
+        src/rendering/PipelineBuilder.cpp
+        src/rendering/PipelineBuilder.h
+        src/core/ShaderModule.cpp
+        src/core/ShaderModule.h
+        src/rendering/Mesh.cpp
+        src/rendering/VulkanBuffer.cpp
+        src/rendering/VulkanBuffer.h
+        src/rendering/VulkanImage.cpp
+        src/rendering/VulkanImage.h
+        src/rendering/FontRenderer.cpp
+        src/rendering/FontRenderer.h
+        src/rendering/descriptors/DescriptorAllocator.cpp
+        src/rendering/descriptors/DescriptorAllocator.h
+        src/rendering/descriptors/MeshRegistry.cpp
+        src/rendering/descriptors/MeshRegistry.h
+        src/rendering/descriptors/BindlessStructs.h
+        src/rendering/descriptors/TextureRegistry.cpp
+        src/rendering/descriptors/TextureRegistry.h
+        src/rendering/descriptors/DescriptorWriter.cpp
+        src/rendering/descriptors/DescriptorWriter.h
+        src/utils/AveragedValue.h)
 
 # Add other dependencies (glfw, glm, etc.)
 add_subdirectory(deps)
@@ -31,6 +48,7 @@ add_custom_command(
 )
 
 include_directories(${Vulkan_INCLUDE_DIRS})
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(${PROJECT_NAME} ${SOURCE_FILES} shaders)
 
@@ -42,4 +60,5 @@ target_link_libraries(${PROJECT_NAME}
             fmt::fmt
             spdlog
             freetype
+            GPUOpen::VulkanMemoryAllocator
 )

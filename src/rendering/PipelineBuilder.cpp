@@ -2,6 +2,34 @@
 
 #include <stdexcept>
 
+static void resetDepthStencilState(VkPipelineDepthStencilStateCreateInfo& info,
+                                    VkBool32 testEnable, VkBool32 writeEnable,
+                                    VkCompareOp compareOp) {
+    info.depthTestEnable       = testEnable;
+    info.depthWriteEnable      = writeEnable;
+    info.depthCompareOp        = compareOp;
+    info.depthBoundsTestEnable = VK_FALSE;
+    info.stencilTestEnable     = VK_FALSE;
+    info.front                 = {};
+    info.back                  = {};
+    info.minDepthBounds        = 0.0f;
+    info.maxDepthBounds        = 1.0f;
+}
+
+static void setColorBlendAttachment(VkPipelineColorBlendAttachmentState& att,
+                                     VkBool32 enable,
+                                     VkBlendFactor srcColor, VkBlendFactor dstColor) {
+    att.blendEnable         = enable;
+    att.srcColorBlendFactor = srcColor;
+    att.dstColorBlendFactor = dstColor;
+    att.colorBlendOp        = VK_BLEND_OP_ADD;
+    att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    att.alphaBlendOp        = VK_BLEND_OP_ADD;
+    att.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                              VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+}
+
 PipelineBuilder::PipelineBuilder() {
     clear();
 }
@@ -52,7 +80,9 @@ PipelineBuilder& PipelineBuilder::clear() {
             VK_COLOR_COMPONENT_A_BIT
     };
     _descriptorSetLayouts.clear();
-    _renderPass = VK_NULL_HANDLE;
+    _pushConstantRanges.clear();
+    _colorFormat = VK_FORMAT_UNDEFINED;
+    _depthFormat = VK_FORMAT_UNDEFINED;
 
     return *this;
 }
@@ -68,6 +98,7 @@ VulkanPipeline PipelineBuilder::buildPipeline(VkDevice device) {
         .pVertexAttributeDescriptions = _vertexAttributeDescriptions.data()
     };
 
+    // TODO: Add support for dynamic states
     // Pipeline dynamic states.
     // I.e. states that can be changed in an immutable pipeline.
     std::vector dynamicStates = {
@@ -110,16 +141,24 @@ VulkanPipeline PipelineBuilder::buildPipeline(VkDevice device) {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = static_cast<uint32_t>(_descriptorSetLayouts.size()),
         .pSetLayouts = _descriptorSetLayouts.data(),
-        .pushConstantRangeCount = 0, // Optional
-        .pPushConstantRanges = nullptr // Optional
+        .pushConstantRangeCount = static_cast<uint32_t>(_pushConstantRanges.size()),
+        .pPushConstantRanges = _pushConstantRanges.empty() ? nullptr : _pushConstantRanges.data()
     };
 
     if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipeline.layout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create pipeline layout!");
     }
 
+    VkPipelineRenderingCreateInfoKHR renderingCreateInfo{
+        .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
+        .colorAttachmentCount    = 1,
+        .pColorAttachmentFormats = &_colorFormat,
+        .depthAttachmentFormat   = _depthFormat,
+    };
+
     VkGraphicsPipelineCreateInfo pipelineInfo{
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &renderingCreateInfo,
         .stageCount = static_cast<uint32_t>(_shaderStages.size()),
         .pStages = _shaderStages.data(),
         .pVertexInputState = &vertexInputInfo,
@@ -131,10 +170,10 @@ VulkanPipeline PipelineBuilder::buildPipeline(VkDevice device) {
         .pColorBlendState = &colorBlending,
         .pDynamicState = &dynamicState,
         .layout = pipeline.layout,
-        .renderPass = _renderPass,
+        .renderPass = VK_NULL_HANDLE,
         .subpass = 0,
-        .basePipelineHandle = VK_NULL_HANDLE, // Optional
-        .basePipelineIndex = -1 // Optional
+        .basePipelineHandle = VK_NULL_HANDLE,
+        .basePipelineIndex = -1
     };
 
     if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline.pipeline) != VK_SUCCESS) {
@@ -186,54 +225,24 @@ PipelineBuilder& PipelineBuilder::setCullMode(const VkCullModeFlags mode, const 
 }
 
 PipelineBuilder& PipelineBuilder::enableDepthTest(const VkBool32 depthWrite, const VkCompareOp compareOp) {
-    _depthStencilInfo.depthTestEnable = VK_TRUE;
-    _depthStencilInfo.depthWriteEnable = depthWrite;
-    _depthStencilInfo.depthCompareOp = compareOp;
-    _depthStencilInfo.depthBoundsTestEnable = VK_FALSE;
-    _depthStencilInfo.stencilTestEnable = VK_FALSE;
-    _depthStencilInfo.front = {};
-    _depthStencilInfo.back = {};
-    _depthStencilInfo.minDepthBounds = 0.0f;
-    _depthStencilInfo.maxDepthBounds = 1.0f;
+    resetDepthStencilState(_depthStencilInfo, VK_TRUE, depthWrite, compareOp);
     return *this;
 }
 
 PipelineBuilder& PipelineBuilder::disableDepthTest() {
-    _depthStencilInfo.depthTestEnable = VK_FALSE;
-    _depthStencilInfo.depthWriteEnable = VK_FALSE;
-    _depthStencilInfo.depthCompareOp = VK_COMPARE_OP_NEVER;
-    _depthStencilInfo.depthBoundsTestEnable = VK_FALSE;
-    _depthStencilInfo.stencilTestEnable = VK_FALSE;
-    _depthStencilInfo.front = {};
-    _depthStencilInfo.back = {};
-    _depthStencilInfo.minDepthBounds = 0.0f;
-    _depthStencilInfo.maxDepthBounds = 1.0f;
+    resetDepthStencilState(_depthStencilInfo, VK_FALSE, VK_FALSE, VK_COMPARE_OP_NEVER);
     return *this;
 }
 
 PipelineBuilder& PipelineBuilder::enableAlphaBlend() {
-    _colorBlendAttachment.blendEnable = VK_TRUE;
-    _colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    _colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    _colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-    _colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    _colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    _colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-    _colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    setColorBlendAttachment(_colorBlendAttachment, VK_TRUE,
+        VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
     return *this;
 }
 
 PipelineBuilder& PipelineBuilder::disableBlending() {
-    _colorBlendAttachment.blendEnable = VK_FALSE;
-    _colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    _colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-    _colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-    _colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    _colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    _colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-    _colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    setColorBlendAttachment(_colorBlendAttachment, VK_FALSE,
+        VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO);
     return *this;
 }
 
@@ -247,7 +256,22 @@ PipelineBuilder& PipelineBuilder::clearDescriptorSetLayouts() {
     return *this;
 }
 
-PipelineBuilder& PipelineBuilder::setRenderPass(VkRenderPass renderPass) {
-    _renderPass = renderPass;
+PipelineBuilder& PipelineBuilder::addPushConstantRange(const VkPushConstantRange& range) {
+    _pushConstantRanges.push_back(range);
+    return *this;
+}
+
+PipelineBuilder& PipelineBuilder::clearPushConstantRanges() {
+    _pushConstantRanges.clear();
+    return *this;
+}
+
+PipelineBuilder& PipelineBuilder::setColorFormat(const VkFormat format) {
+    _colorFormat = format;
+    return *this;
+}
+
+PipelineBuilder& PipelineBuilder::setDepthFormat(const VkFormat format) {
+    _depthFormat = format;
     return *this;
 }

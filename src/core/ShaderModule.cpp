@@ -1,6 +1,6 @@
 #include "ShaderModule.h"
 
-#include "VulkanUtils.hpp"
+#include "../utils/VulkanUtils.h"
 
 ShaderModule ShaderModule::fromBinary(const std::vector<uint32_t>& bytes, VkDevice device) {
     if (bytes.size() < 6) {

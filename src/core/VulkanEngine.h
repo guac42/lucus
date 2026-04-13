@@ -1,7 +1,9 @@
 #ifndef START_VULKANENGINE_H
 #define START_VULKANENGINE_H
 
+#include <functional>
 #include <vulkan/vulkan.h>
+#include "vk_mem_alloc.h"
 #include <GLFW/glfw3.h>
 
 #include <optional>
@@ -11,29 +13,25 @@
 
 #include <glm/glm.hpp>
 
-#include "ArcBallCamera.h"
-#include "PerspectiveCamera.hpp"
-#include "Mesh.h"
+#include "../camera/ArcBallCamera.h"
+#include "../camera/PerspectiveCamera.hpp"
+#include "../rendering/Mesh.h"
+#include "../rendering/descriptors/DescriptorAllocator.h"
+#include "../rendering/descriptors/MeshRegistry.h"
+#include "../rendering/descriptors/BindlessStructs.h"
+#include "../rendering/descriptors/TextureRegistry.h"
+#include "../rendering/VulkanBuffer.h"
+#include "../rendering/VulkanImage.h"
+#include "../rendering/FontRenderer.h"
+#include "../utils/AveragedValue.h"
 
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-constexpr uint32_t MODEL_INSTANCES = 500;
+constexpr uint32_t MODEL_INSTANCES = 12000;
 const std::string MODEL_PATH = "assets/models/torus.obj";
-
-template<typename T, std::size_t Samples = 5>
-class AveragedValue {
-    std::size_t index{};
-    double sum{};
-    std::array<T, Samples> list{};
-
-public:
-    void sample(T value);
-
-    [[nodiscard]] double average() const;
-};
 
 struct alignas(64) GlobalBufferObject {
     alignas(16) glm::mat4 screenProj;
@@ -47,19 +45,6 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::vec3 lightColor;
 };
 
-struct alignas(64) PhongBufferObject {
-    // Material Properties - Per object
-    alignas(16) glm::vec3 ambientColor;
-    alignas(16) glm::vec3 diffuseColor;
-    alignas(16) glm::vec3 specularColor;    // 12 bytes
-                float shininess;            // 4 bytes
-};
-
-struct alignas(64) ModelBufferObject {
-    // Object Matrices - Per object
-    alignas(16) glm::mat4 normalMatrix;
-    alignas(16) glm::mat4 model;
-};
 
 class VulkanEngine {
 public:
@@ -81,23 +66,6 @@ private:
         std::vector<VkPresentModeKHR> presentModes;
     };
 
-    struct Character {
-        glm::ivec2 size;
-        glm::ivec2 bearing;
-        uint32_t offset;
-        uint32_t advance;
-    };
-
-    struct FontVertex {
-        glm::vec2 pos;
-        glm::vec2 texCoord;
-        glm::vec4 color;
-
-        static std::array<VkVertexInputBindingDescription, 1> getBindingDescriptions();
-
-        static std::array<VkVertexInputAttributeDescription, 3> getAttributeDescriptions();
-    };
-
     struct FrameData {
         size_t frameIndex;
 
@@ -106,30 +74,26 @@ private:
 
         VkCommandBuffer commandBuffer;
 
-        VkBuffer globalBuffer;
-        VkDeviceMemory globalBufferMemory;
-        void* globalBufferMapped;
-
-        VkBuffer modelBuffer;
-        VkDeviceMemory modelBufferMemory;
-        void* modelBufferMapped;
-
-        VkBuffer phongObjectBuffer;
-        VkDeviceMemory phongObjectBufferMemory;
-        void* phongObjectBufferMapped;
+        AllocatedBuffer globalBuffer;
 
         VkDescriptorSet globalDescriptorSet;
-        VkDescriptorSet modelDescriptorSet;
-        VkDescriptorSet phongObjectDescriptorSet;
-        VkDescriptorSet texturedObjectDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
+
+        DescriptorAllocator descriptorAllocator;
+
+        // Global bindless descriptor set (set 0 for world geometry)
+        VkDescriptorSet globalBindlessSet = VK_NULL_HANDLE;
+
+        // Bindless storage buffers (per-frame, double-buffered)
+        AllocatedBuffer transformDataBuffer2;
+        AllocatedBuffer drawDataBuffer2;
     };
 
     struct EngineStats {
         /// The render time of the last frame in milliseconds
-        AveragedValue<float, 50> frameTimeGPU;
+        AveragedValue<float, 20> frameTimeGPU;
         /// The time it took to record the last frame on the CPU
-        AveragedValue<float, 50> frameTimeCPU;
+        AveragedValue<float, 20> frameTimeCPU;
         // These aren't averaged because they're fairly constant
         uint32_t triangleCount;
         uint32_t drawCallCount;
@@ -149,17 +113,15 @@ private:
 
     void createLogicalDevice();
 
+    void createAllocator();
+
     void createSwapChain();
 
     void createImageViews();
 
-    void createRenderPass();
-
     void createDescriptorSetLayout();
 
     void createPipelines();
-
-    void createFramebuffers();
 
     void createCommandPool();
 
@@ -167,43 +129,25 @@ private:
 
     void createTextureImages();
 
-    void createTextureImageViews();
-
     void createTextureSampler();
 
     void createDepthResources();
 
-    template<typename T>
-    void createStagingBuffer(const std::vector<T>& data, VkBuffer& stagingBuffer, VkDeviceMemory& stagingBufferMemory) const;
-
-    template<typename T>
-    void createVertexBuffer(const std::vector<T>& vertices, VkBuffer& vertexBuffer, VkDeviceMemory& vertexBufferMemory) const;
-
-    void createIndexBuffer(const std::vector<uint16_t>& indices, VkBuffer& indexBuffer, VkDeviceMemory& indexBufferMemory) const;
-
     void createUniformBuffers();
 
-    void populateUniformBuffers() const;
+    void populateUniformBuffers();
 
     void createDescriptorPool();
 
-    void createDescriptorSets();
+    void initBindlessDescriptors();
 
     void createCommandBuffers();
 
     void createSyncObjects();
 
-    void cleanupSwapChain() const;
+    void cleanupSwapChain();
 
     void recreateSwapChain();
-
-    void loadFont(const std::string& fontPath);
-
-    void addText(const std::string& text, glm::ivec2 pos, glm::vec4 color, float scale);
-
-    void clearText();
-
-    void uploadText() const;
 
     static bool checkValidationLayerSupport();
 
@@ -231,38 +175,15 @@ private:
 
     static bool hasStencilComponent(VkFormat format);
 
-    void createTextureImage(const std::string& filename, VkImage& image, VkDeviceMemory& imageMemory, VkFormat format) const;
+    AllocatedImage createTextureImage(const std::string& filename, VkFormat format) const;
 
     VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags) const;
-
-    void createImage(uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory) const;
-
-    void transitionImageLayout(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) const;
-
-    [[nodiscard]] VkShaderModule createShaderModule(const std::vector<char>& code) const;
 
     [[nodiscard]] const FrameData& getCurrentFrame() const;
 
     void recordCommandBuffer(uint32_t imageIndex);
 
     void fetchRenderTimeResult();
-
-    [[nodiscard]] uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
-
-    void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory) const;
-
-    void copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size) const;
-
-    void copyBufferToImage(VkBuffer buffer, VkImage image, uint32_t width, uint32_t height) const;
-
-    /**TODO: If we start submitting many single time commands per frame, it will become beneficial to pool command
-      * buffers, then "flush" (QueueSubmit the buffers) before drawing the frame. Eventually we will want multiple
-      * threads creating buffers and then do one submit of all the buffers on one thread. The same can be done for
-      * draw command buffers.
-      */
-    [[nodiscard]] VkCommandBuffer beginSingleTimeCommands() const;
-
-    void endSingleTimeCommands(VkCommandBuffer commandBuffer) const;
 
     void setupScene();
 
@@ -272,7 +193,7 @@ private:
 
     void updateUniformBuffer() const;
 
-    void cleanup() const;
+    void cleanup();
 
     //***************************************************************************
     // Event Handlers
@@ -317,6 +238,8 @@ private:
     VkDebugUtilsMessengerEXT debugMessenger;
     VkSurfaceKHR surface;
 
+    VmaAllocator allocator;
+
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties physicalDeviceProperties;
     VkDevice device;
@@ -324,32 +247,21 @@ private:
     VkQueue graphicsQueue;
     VkQueue presentQueue;
 
-    VkImage depthImage;
-    VkDeviceMemory depthImageMemory;
-    VkImageView depthImageView;
+    AllocatedImage depthImage;
 
     VkSwapchainKHR swapChain;
     std::vector<VkImage> swapChainImages;
     std::vector<VkImageView> swapChainImageViews;
-    std::vector<VkFramebuffer> swapChainFramebuffers;
     VkFormat swapChainImageFormat;
     VkExtent2D swapChainExtent;
 
-    VkRenderPass renderPass;
     VkDescriptorSetLayout globalDescriptorSetLayout;
-    VkDescriptorSetLayout modelDescriptorSetLayout;
 
-    VkDescriptorSetLayout phongObjectDescriptorSetLayout;
     VkPipelineLayout phongPipelineLayout;
     VkPipeline phongPipeline;
 
-    VkDescriptorSetLayout texturedObjectDescriptorSetLayout;
     VkPipelineLayout texturedPipelineLayout;
     VkPipeline texturedPipeline;
-
-    VkDescriptorSetLayout fontDescriptorSetLayout;
-    VkPipelineLayout fontPipelineLayout;
-    VkPipeline fontPipeline;
 
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
@@ -363,48 +275,30 @@ private:
 
     bool framebufferResized = false;
 
-    // Model data buffers
-    VkBuffer modelVertexBuffer;
-    VkDeviceMemory modelVertexBufferMemory;
-    VkBuffer modelIndexBuffer;
-    VkDeviceMemory modelIndexBufferMemory;
+    // Bindless texture registry — owns the global bindless layout, pool, and per-frame sets
+    TextureRegistry textureRegistry;
 
-    // Plane data buffers
-    VkBuffer planeVertexBuffer;
-    VkDeviceMemory planeVertexBufferMemory;
-    VkBuffer planeIndexBuffer;
-    VkDeviceMemory planeIndexBufferMemory;
+    // Megabuffer system
+    MeshRegistry meshRegistry;
+    MeshAllocation planeAllocation;
+    MeshAllocation modelAllocation;
 
-    // Plane texture
-    VkImage textureAlbedo;
-    VkDeviceMemory textureAlbedoMemory;
-    VkImageView textureAlbedoView;
+    // Bindless storage buffers (shared across frames)
+    VkBuffer materialDataBuffer;
+    VmaAllocation materialDataAllocation;
+    MaterialData* materialDataMapped;
+    uint32_t materialCount;
 
-    VkImage textureNormal;
-    VkDeviceMemory textureNormalMemory;
-    VkImageView textureNormalView;
+    // Plane textures
+    AllocatedImage textureAlbedo;
+    AllocatedImage textureNormal;
 
     VkSampler textureSampler;
 
     VkDescriptorPool descriptorPool;
 
-    std::unordered_map<char, Character> characters;
-    // Font texture
-    VkImage fontAtlas;
-    VkDeviceMemory fontAtlasMemory;
-    VkImageView fontAtlasView;
-    glm::ivec2 fontAtlasSize;
-
-    // Text data buffers
-    std::vector<FontVertex> textVertices;
-    size_t textVertexBufferCapacity;
-    VkBuffer textVertexBuffer;
-    VkDeviceMemory textVertexBufferMemory;
-
-    std::vector<uint16_t> textIndices;
-    size_t textIndexBufferCapacity;
-    VkBuffer textIndexBuffer;
-    VkDeviceMemory textIndexBufferMemory;
+    // Font renderer subsystem
+    FontRenderer fontRenderer;
 
     EngineStats stats;
 

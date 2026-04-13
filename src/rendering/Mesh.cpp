@@ -7,7 +7,7 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/hash.hpp>
 
-#include "VulkanUtils.hpp"
+#include "../utils/VulkanUtils.h"
 
 glm::vec3 evaluateTrefoil(const float s, const float t) {
     constexpr float a = 0.5f;

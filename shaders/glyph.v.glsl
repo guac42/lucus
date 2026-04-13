@@ -1,7 +1,7 @@
 #version 450
 
 // ***** VERTEX SHADER UNIFORMS *****
-#include "include/global_uniforms.glsl"
+#include "include/global_set.glsl"
 
 // ***** VERTEX SHADER INPUT *****
 layout(location = 0) in vec2 inPosition;
