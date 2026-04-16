@@ -7,13 +7,12 @@
 layout(location = 0) in vec3 fragPos;
 layout(location = 1) in vec3 fragNormal;
 layout(location = 2) in vec2 fragTexCoord;
-layout(location = 4) flat in int drawIndex;
+layout(location = 4) flat in uint matIndex;
 
 layout(location = 0) out vec4 outColor;
 
 void main() {
-    DrawData     draw = draws[drawIndex];
-    MaterialData mat  = materials[draw.materialIndex];
+    MaterialData mat = materials[matIndex];
 
     vec3 diffuseColor = texture(materialTextures[nonuniformEXT(mat.albedoTextureIndex)], fragTexCoord).rgb;
     // Sample normal map and convert from tangent-space-ish to world direction

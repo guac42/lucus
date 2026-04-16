@@ -13,7 +13,7 @@ layout(location = 2) in vec2 inTexCoord;
 layout(location = 0) out vec3 fragPos;
 layout(location = 1) out vec3 fragNormal;
 layout(location = 2) out vec2 fragTexCoord;
-layout(location = 4) flat out int drawIndex;
+layout(location = 4) flat out uint matIndex;
 
 void main() {
     DrawData draw      = draws[pc.drawOffset + gl_InstanceIndex];
@@ -24,7 +24,7 @@ void main() {
     fragNormal   = normalMat * inNormal;
     fragTexCoord = inTexCoord;
 
-    drawIndex = int(pc.drawOffset + gl_InstanceIndex);
+    matIndex = draw.materialIndex;
 
     gl_Position = globals.proj * globals.view * model * vec4(inPosition, 1.0);
 }

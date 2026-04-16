@@ -9,15 +9,14 @@ layout(early_fragment_tests) in;
 layout(location = 0) in vec3 fragPos;
 layout(location = 1) in vec3 fragNormal;
 layout(location = 2) in vec2 fragTexCoord;
-layout(location = 4) flat in int drawIndex;
+layout(location = 4) flat in uint matIndex;
 
 layout(location = 0) out vec4 outPosition;
 layout(location = 1) out vec4 outNormal;
 layout(location = 2) out vec4 outAlbedo;
 
 void main() {
-    DrawData draw = draws[drawIndex];
-    MaterialData mat = materials[draw.materialIndex];
+    MaterialData mat = materials[matIndex];
 
     outPosition = vec4(fragPos, 1.0);
     if (mat.materialFlags == 1) { // textured
