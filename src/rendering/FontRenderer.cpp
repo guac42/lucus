@@ -90,15 +90,13 @@ void FontRenderer::init(const InitInfo& info) {
     auto attributeDescs  = FontVertex::getAttributeDescriptions();
 
     VulkanPipeline vkPipeline = PipelineBuilder()
-        .setColorFormat(info.colorFormat)
-        .setDepthFormat(info.depthFormat)
+        .addColorAttachment(info.colorFormat, VK_TRUE)
         .addVertexBindingDescription(bindingDescs[0])
         .addVertexAttributeDescription(attributeDescs[0])
         .addVertexAttributeDescription(attributeDescs[1])
         .addVertexAttributeDescription(attributeDescs[2])
         .addShaderStage(vertModule.getStageCreateInfo())
         .addShaderStage(fragModule.getStageCreateInfo())
-        .enableAlphaBlend()
         .addDescriptorSetLayout(info.globalDescriptorSetLayout)
         .addDescriptorSetLayout(descriptorSetLayout)
         .buildPipeline(device);

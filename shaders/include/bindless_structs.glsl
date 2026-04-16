@@ -8,7 +8,7 @@ struct MaterialData {
     float _pad0, _pad1, _pad2;
     uint  albedoTextureIndex;   // UINT32_MAX = no texture
     uint  normalTextureIndex;
-    uint  materialFlags;        // bit 0 = has albedo tex, bit 1 = phong
+    uint  materialFlags;        // 1 = has albedo tex, 2 = phong
     uint  _pad3;
 };
 

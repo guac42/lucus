@@ -22,11 +22,11 @@ public:
     VkPipelineRasterizationStateCreateInfo _rasterizationInfo;
     // TODO: Enable multisampling
     VkPipelineDepthStencilStateCreateInfo _depthStencilInfo;
-    VkPipelineColorBlendAttachmentState _colorBlendAttachment;
     std::vector<VkDescriptorSetLayout> _descriptorSetLayouts;
     std::vector<VkPushConstantRange>   _pushConstantRanges;
-    VkFormat _colorFormat;
-    VkFormat _depthFormat;
+    std::vector<VkPipelineColorBlendAttachmentState> _colorBlendAttachments;
+    std::vector<VkFormat> _colorAttachments;
+    VkFormat _depthAttachment;
 
     /**
      * A Vulkan graphics pipeline builder.
@@ -72,14 +72,13 @@ public:
     [[maybe_unused]] PipelineBuilder& setCullMode(VkCullModeFlags mode, VkFrontFace front = VK_FRONT_FACE_COUNTER_CLOCKWISE);
     [[maybe_unused]] PipelineBuilder& enableDepthTest(VkBool32 depthWrite, VkCompareOp compareOp = VK_COMPARE_OP_LESS);
     [[maybe_unused]] PipelineBuilder& disableDepthTest();
-    [[maybe_unused]] PipelineBuilder& enableAlphaBlend();
-    [[maybe_unused]] PipelineBuilder& disableBlending();
     [[maybe_unused]] PipelineBuilder& addDescriptorSetLayout(VkDescriptorSetLayout layout);
     [[maybe_unused]] PipelineBuilder& clearDescriptorSetLayouts();
     [[maybe_unused]] PipelineBuilder& addPushConstantRange(const VkPushConstantRange& range);
     [[maybe_unused]] PipelineBuilder& clearPushConstantRanges();
-    [[maybe_unused]] PipelineBuilder& setColorFormat(VkFormat format);
-    [[maybe_unused]] PipelineBuilder& setDepthFormat(VkFormat format);
+    [[maybe_unused]] PipelineBuilder& addColorAttachment(VkFormat format, VkBool32 blend = VK_FALSE);
+    [[maybe_unused]] PipelineBuilder& clearColorAttachments();
+    [[maybe_unused]] PipelineBuilder& setDepthAttachment(VkFormat format);
 };
 
 

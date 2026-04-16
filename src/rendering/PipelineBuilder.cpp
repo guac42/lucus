@@ -68,21 +68,10 @@ PipelineBuilder& PipelineBuilder::clear() {
         .minDepthBounds = 0.0f,
         .maxDepthBounds = 1.0f
     };
-    _colorBlendAttachment = {
-        .blendEnable = VK_FALSE,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO,
-        .colorBlendOp = VK_BLEND_OP_ADD,
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-        .alphaBlendOp = VK_BLEND_OP_ADD,
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT
-    };
     _descriptorSetLayouts.clear();
     _pushConstantRanges.clear();
-    _colorFormat = VK_FORMAT_UNDEFINED;
-    _depthFormat = VK_FORMAT_UNDEFINED;
+    clearColorAttachments();
+    _depthAttachment = VK_FORMAT_UNDEFINED;
 
     return *this;
 }
@@ -132,8 +121,8 @@ VulkanPipeline PipelineBuilder::buildPipeline(VkDevice device) {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .logicOpEnable = VK_FALSE,
         .logicOp = VK_LOGIC_OP_COPY, // Optional
-        .attachmentCount = 1,
-        .pAttachments = &_colorBlendAttachment,
+        .attachmentCount = static_cast<uint32_t>(_colorBlendAttachments.size()),
+        .pAttachments = _colorBlendAttachments.empty() ? nullptr : _colorBlendAttachments.data(),
         .blendConstants = {0.0f, 0.0f, 0.0f, 0.0f}, // Optional
     };
 
@@ -151,9 +140,9 @@ VulkanPipeline PipelineBuilder::buildPipeline(VkDevice device) {
 
     VkPipelineRenderingCreateInfoKHR renderingCreateInfo{
         .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
-        .colorAttachmentCount    = 1,
-        .pColorAttachmentFormats = &_colorFormat,
-        .depthAttachmentFormat   = _depthFormat,
+        .colorAttachmentCount    = static_cast<uint32_t>(_colorAttachments.size()),
+        .pColorAttachmentFormats = _colorAttachments.empty() ? nullptr : _colorAttachments.data(),
+        .depthAttachmentFormat   = _depthAttachment,
     };
 
     VkGraphicsPipelineCreateInfo pipelineInfo{
@@ -234,18 +223,6 @@ PipelineBuilder& PipelineBuilder::disableDepthTest() {
     return *this;
 }
 
-PipelineBuilder& PipelineBuilder::enableAlphaBlend() {
-    setColorBlendAttachment(_colorBlendAttachment, VK_TRUE,
-        VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
-    return *this;
-}
-
-PipelineBuilder& PipelineBuilder::disableBlending() {
-    setColorBlendAttachment(_colorBlendAttachment, VK_FALSE,
-        VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO);
-    return *this;
-}
-
 PipelineBuilder& PipelineBuilder::addDescriptorSetLayout(VkDescriptorSetLayout layout) {
     _descriptorSetLayouts.push_back(layout);
     return *this;
@@ -266,12 +243,29 @@ PipelineBuilder& PipelineBuilder::clearPushConstantRanges() {
     return *this;
 }
 
-PipelineBuilder& PipelineBuilder::setColorFormat(const VkFormat format) {
-    _colorFormat = format;
+PipelineBuilder& PipelineBuilder::addColorAttachment(const VkFormat format, VkBool32 blend) {
+    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+
+    if (blend) {
+        setColorBlendAttachment(colorBlendAttachment, VK_TRUE,
+        VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    } else {
+        setColorBlendAttachment(colorBlendAttachment, VK_FALSE,
+        VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO);
+    }
+
+    _colorBlendAttachments.push_back(colorBlendAttachment);
+    _colorAttachments.push_back(format);
     return *this;
 }
 
-PipelineBuilder& PipelineBuilder::setDepthFormat(const VkFormat format) {
-    _depthFormat = format;
+PipelineBuilder& PipelineBuilder::clearColorAttachments() {
+    _colorBlendAttachments.clear();
+    _colorAttachments.clear();
+    return *this;
+}
+
+PipelineBuilder& PipelineBuilder::setDepthAttachment(const VkFormat format) {
+    _depthAttachment = format;
     return *this;
 }

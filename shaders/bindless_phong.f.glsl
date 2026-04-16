@@ -23,7 +23,7 @@ void main() {
     vec3  R    = reflect(-L, N);
     float spec = pow(max(dot(V, R), 0.0), mat.shininess);
 
-    vec3 ambient  = vec3(0.05);
+    vec3 ambient  = 0.1 * mat.phongDiffuse.rgb;
     vec3 diffuse  = globals.lightColor * diff * mat.phongDiffuse.rgb;
     vec3 specular = globals.lightColor * spec * mat.phongSpecular.rgb;
 

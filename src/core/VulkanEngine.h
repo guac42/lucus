@@ -30,7 +30,7 @@ constexpr uint32_t HEIGHT = 600;
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-constexpr uint32_t MODEL_INSTANCES = 1000;
+constexpr uint32_t MODEL_INSTANCES = 12000;
 const std::string MODEL_PATH = "assets/models/torus.obj";
 
 struct alignas(64) GlobalBufferObject {
@@ -78,6 +78,7 @@ private:
 
         VkDescriptorSet globalDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
+        VkDescriptorSet lightingDescriptorSet;
 
         DescriptorAllocator descriptorAllocator;
 
@@ -97,6 +98,13 @@ private:
         // These aren't averaged because they're fairly constant
         uint32_t triangleCount;
         uint32_t drawCallCount;
+    };
+
+    enum class RenderingSystem {
+        Normal = 0,
+        Deferred,
+        Oit,
+        Last
     };
 
     void initWindow();
@@ -119,6 +127,10 @@ private:
 
     void createImageViews();
 
+    void createDepthResources();
+
+    void createDeferredResources();
+
     void createDescriptorSetLayout();
 
     void createPipelines();
@@ -130,8 +142,6 @@ private:
     void createTextureImages();
 
     void createTextureSampler();
-
-    void createDepthResources();
 
     void createUniformBuffers();
 
@@ -179,9 +189,17 @@ private:
 
     VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags) const;
 
-    [[nodiscard]] const FrameData& getCurrentFrame() const;
+    [[nodiscard]] FrameData& getCurrentFrame();
 
     void recordCommandBuffer(uint32_t imageIndex);
+
+    void recordNormalDraw(uint32_t imageIndex);
+
+    void recordDeferredDraw(uint32_t imageIndex);
+
+    void recordOITDraw(uint32_t imageIndex);
+
+    void recordUIDraw(uint32_t imageIndex);
 
     void fetchRenderTimeResult();
 
@@ -191,7 +209,7 @@ private:
 
     void drawFrame();
 
-    void updateUniformBuffer() const;
+    void updateUniformBuffer();
 
     void cleanup();
 
@@ -249,6 +267,10 @@ private:
 
     AllocatedImage depthImage;
 
+    AllocatedImage deferredPos;
+    AllocatedImage deferredNorm;
+    AllocatedImage deferredAlbedo;
+
     VkSwapchainKHR swapChain;
     std::vector<VkImage> swapChainImages;
     std::vector<VkImageView> swapChainImageViews;
@@ -256,12 +278,19 @@ private:
     VkExtent2D swapChainExtent;
 
     VkDescriptorSetLayout globalDescriptorSetLayout;
+    VkDescriptorSetLayout lightingDescriptorSetLayout;
 
     VkPipelineLayout phongPipelineLayout;
     VkPipeline phongPipeline;
 
     VkPipelineLayout texturedPipelineLayout;
     VkPipeline texturedPipeline;
+
+    VkPipelineLayout geometryPipelineLayout;
+    VkPipeline geometryPipeline;
+
+    VkPipelineLayout lightingPipelineLayout;
+    VkPipeline lightingPipeline;
 
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
@@ -293,7 +322,8 @@ private:
     AllocatedImage textureAlbedo;
     AllocatedImage textureNormal;
 
-    VkSampler textureSampler;
+    VkSampler linearSampler;
+    VkSampler nearestSampler;
 
     VkDescriptorPool descriptorPool;
 
@@ -325,6 +355,10 @@ private:
     int mouseButtons[NUM_MOUSE_BUTTONS] = {0};
 
     glm::vec2 mousePosition;
+
+    //***************************************************************************
+    // Game State Members
+    RenderingSystem renderingSystem;
 };
 
 
