@@ -18,11 +18,13 @@
 #include "../rendering/Mesh.h"
 #include "../rendering/descriptors/DescriptorAllocator.h"
 #include "../rendering/descriptors/MeshRegistry.h"
+#include "../rendering/descriptors/MaterialRegistry.h"
 #include "../rendering/descriptors/BindlessStructs.h"
 #include "../rendering/descriptors/TextureRegistry.h"
 #include "../rendering/VulkanBuffer.h"
 #include "../rendering/VulkanImage.h"
 #include "../rendering/FontRenderer.h"
+#include "../rendering/DrawList.h"
 #include "../utils/AveragedValue.h"
 
 constexpr uint32_t WIDTH = 800;
@@ -30,8 +32,10 @@ constexpr uint32_t HEIGHT = 600;
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-constexpr uint32_t MODEL_INSTANCES = 12000;
+constexpr uint32_t MODEL_INSTANCES = 1000;
 const std::string MODEL_PATH = "assets/models/torus.obj";
+
+constexpr uint32_t OIT_NODE_COUNT = 20;
 
 struct alignas(64) GlobalBufferObject {
     alignas(16) glm::mat4 screenProj;
@@ -45,6 +49,22 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::vec3 lightColor;
 };
 
+struct alignas(64) ComputeBufferObject {
+    alignas(16) float time;
+    uint32_t drawCount;
+};
+
+struct OitNode {
+    glm::vec4 color;
+    float depth{};
+    uint32_t next{};
+};
+
+struct OitBufferObject {
+    uint32_t oitNodeCount{};
+    uint32_t oitMaxNodeCount{};
+};
+
 
 class VulkanEngine {
 public:
@@ -54,7 +74,7 @@ public:
 
 private:
     struct QueueFamilyIndices {
-        std::optional<uint32_t> graphicsFamily;
+        std::optional<uint32_t> graphicsAndComputeFamily;
         std::optional<uint32_t> presentFamily;
 
         [[nodiscard]] bool isComplete() const;
@@ -74,11 +94,15 @@ private:
 
         VkCommandBuffer commandBuffer;
 
+        AllocatedBuffer computeBuffer;
         AllocatedBuffer globalBuffer;
 
+        VkDescriptorSet computeDescriptorSet;
         VkDescriptorSet globalDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
         VkDescriptorSet lightingDescriptorSet;
+        VkDescriptorSet depthDescriptorSet;
+        VkDescriptorSet colorDescriptorSet;
 
         DescriptorAllocator descriptorAllocator;
 
@@ -86,8 +110,12 @@ private:
         VkDescriptorSet globalBindlessSet = VK_NULL_HANDLE;
 
         // Bindless storage buffers (per-frame, double-buffered)
-        AllocatedBuffer transformDataBuffer2;
-        AllocatedBuffer drawDataBuffer2;
+        AllocatedBuffer transformDataBuffer;
+        AllocatedBuffer drawDataBuffer;
+
+        // Draw groups produced by DrawList::populate each frame
+        std::vector<DrawGroup> opaqueDrawGroups;
+        std::vector<DrawGroup> transparentDrawGroups;
     };
 
     struct EngineStats {
@@ -145,6 +173,8 @@ private:
 
     void createUniformBuffers();
 
+    void createOITResources();
+
     void populateUniformBuffers();
 
     void createDescriptorPool();
@@ -197,6 +227,9 @@ private:
 
     void recordDeferredDraw(uint32_t imageIndex);
 
+    void issueDrawGroups(VkCommandBuffer cmd, VkPipelineLayout layout,
+                         const std::vector<DrawGroup>& groups);
+
     void recordOITDraw(uint32_t imageIndex);
 
     void recordUIDraw(uint32_t imageIndex);
@@ -227,7 +260,7 @@ private:
 
     void handleScrollEvent(glm::vec2 offset);
 
-    void handleFramebufferResize() const;
+    void onFramebufferResize() const;
 
     //***************************************************************************
     // GLFW Callback Functions
@@ -271,26 +304,41 @@ private:
     AllocatedImage deferredNorm;
     AllocatedImage deferredAlbedo;
 
+    uint32_t oitMaxNodeCount;
+    AllocatedBuffer oitBuffer;
+    AllocatedBuffer oitNodeBuffer;
+    AllocatedImage oitHeadImage;
+    AllocatedImage oitOpaqueImage;
+
     VkSwapchainKHR swapChain;
     std::vector<VkImage> swapChainImages;
     std::vector<VkImageView> swapChainImageViews;
     VkFormat swapChainImageFormat;
     VkExtent2D swapChainExtent;
 
+    VkDescriptorSetLayout computeDescriptorSetLayout;
     VkDescriptorSetLayout globalDescriptorSetLayout;
     VkDescriptorSetLayout lightingDescriptorSetLayout;
+    VkDescriptorSetLayout depthDescriptorSetLayout;
+    VkDescriptorSetLayout colorDescriptorSetLayout;
 
-    VkPipelineLayout phongPipelineLayout;
-    VkPipeline phongPipeline;
+    VkPipelineLayout computePipelineLayout;
+    VkPipeline computePipeline;
 
-    VkPipelineLayout texturedPipelineLayout;
-    VkPipeline texturedPipeline;
+    VkPipelineLayout forwardPipelineLayout;
+    VkPipeline forwardPipeline;
 
     VkPipelineLayout geometryPipelineLayout;
     VkPipeline geometryPipeline;
 
     VkPipelineLayout lightingPipelineLayout;
     VkPipeline lightingPipeline;
+
+    VkPipelineLayout depthPipelineLayout;
+    VkPipeline depthPipeline;
+
+    VkPipelineLayout colorPipelineLayout;
+    VkPipeline colorPipeline;
 
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
@@ -309,14 +357,14 @@ private:
 
     // Megabuffer system
     MeshRegistry meshRegistry;
-    MeshAllocation planeAllocation;
-    MeshAllocation modelAllocation;
+    uint32_t planeMeshIndex = 0;
+    uint32_t modelMeshIndex = 0;
 
-    // Bindless storage buffers (shared across frames)
-    VkBuffer materialDataBuffer;
-    VmaAllocation materialDataAllocation;
-    MaterialData* materialDataMapped;
-    uint32_t materialCount;
+    // Material registry — owns material GPU buffer and transparency metadata
+    MaterialRegistry materialRegistry;
+
+    // Scene draw list — holds all draw commands, sorted per-frame
+    DrawList drawList;
 
     // Plane textures
     AllocatedImage textureAlbedo;
@@ -359,6 +407,7 @@ private:
     //***************************************************************************
     // Game State Members
     RenderingSystem renderingSystem;
+    bool dancing = true;
 };
 
 

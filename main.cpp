@@ -6,6 +6,8 @@
 #include <spdlog/spdlog.h>
 
 int main() {
+    srand(1234);
+
     VulkanEngine engine;
 
     #ifndef NDEBUG

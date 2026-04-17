@@ -29,11 +29,15 @@ set(SOURCE_FILES main.cpp
         src/rendering/descriptors/DescriptorAllocator.h
         src/rendering/descriptors/MeshRegistry.cpp
         src/rendering/descriptors/MeshRegistry.h
+        src/rendering/descriptors/MaterialRegistry.cpp
+        src/rendering/descriptors/MaterialRegistry.h
         src/rendering/descriptors/BindlessStructs.h
         src/rendering/descriptors/TextureRegistry.cpp
         src/rendering/descriptors/TextureRegistry.h
         src/rendering/descriptors/DescriptorWriter.cpp
         src/rendering/descriptors/DescriptorWriter.h
+        src/rendering/DrawList.cpp
+        src/rendering/DrawList.h
         src/utils/AveragedValue.h)
 
 # Add other dependencies (glfw, glm, etc.)

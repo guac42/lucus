@@ -1,6 +1,5 @@
 #version 450
 
-#include "include/global_set.glsl"
 #include "include/bindless_structs.glsl"
 #include "include/bindless_set.glsl"
 
@@ -19,17 +18,21 @@ void main() {
     MaterialData mat = materials[matIndex];
 
     outPosition = vec4(fragPos, 1.0);
-    if (mat.materialFlags == 1) { // textured
-        vec3 albedo = texture(materialTextures[nonuniformEXT(mat.albedoTextureIndex)], fragTexCoord).rgb;
-        vec3 normal = texture(materialTextures[nonuniformEXT(mat.normalTextureIndex)], fragTexCoord).xzy;
-        normal = normalize(2.0 * normal - 1.0);
-        // TODO: Hacked
-        float s = (albedo.r + albedo.g + albedo.b) / 3.0;
-        outAlbedo = vec4(albedo.rgb, s);
+
+    vec3 albedo;
+    if ((mat.materialFlags & HAS_ALBEDO_TEXTURE) != 0) {
+        albedo = texture(materialTextures[nonuniformEXT(mat.albedoTextureIndex)], fragTexCoord).rgb;
+    } else {
+        albedo = mat.phongDiffuse.rgb;
+    }
+    float s = (albedo.r + albedo.g + albedo.b) / 3.0;
+    outAlbedo = vec4(albedo, s);
+
+    if ((mat.materialFlags & HAS_NORMAL_MAP) != 0) {
         // TODO: TBN
-        outNormal = vec4(normalize(normal), 16.0);
-    } else if (mat.materialFlags == 2) { // phong
-        outAlbedo = vec4(mat.phongDiffuse.rgb, mat.phongSpecular.r);
+        vec3 normal = texture(materialTextures[nonuniformEXT(mat.normalTextureIndex)], fragTexCoord).xzy;
+        outNormal = vec4(normalize(2.0 * normal - 1.0), mat.shininess);
+    } else {
         outNormal = vec4(normalize(fragNormal), mat.shininess);
     }
 }

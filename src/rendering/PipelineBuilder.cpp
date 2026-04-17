@@ -173,6 +173,33 @@ VulkanPipeline PipelineBuilder::buildPipeline(VkDevice device) {
     return pipeline;
 }
 
+VulkanPipeline PipelineBuilder::buildComputePipeline(VkDevice device) {
+    VulkanPipeline pipeline{};
+
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = static_cast<uint32_t>(_descriptorSetLayouts.size()),
+        .pSetLayouts = _descriptorSetLayouts.data(),
+        .pushConstantRangeCount = static_cast<uint32_t>(_pushConstantRanges.size()),
+        .pPushConstantRanges = _pushConstantRanges.empty() ? nullptr : _pushConstantRanges.data()
+    };
+    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipeline.layout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create pipeline layout!");
+    }
+
+    VkComputePipelineCreateInfo pipelineInfo{
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = _shaderStages[0],
+        .layout = pipeline.layout,
+    };
+    if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline.pipeline) != VK_SUCCESS) {
+        vkDestroyPipelineLayout(device, pipeline.layout, nullptr);
+        throw std::runtime_error("failed to create compute pipeline!");
+    }
+
+    return pipeline;
+}
+
 PipelineBuilder& PipelineBuilder::addShaderStage(const VkPipelineShaderStageCreateInfo& stageCreateInfo) {
     _shaderStages.push_back(stageCreateInfo);
     return *this;

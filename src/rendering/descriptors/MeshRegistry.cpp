@@ -40,8 +40,8 @@ void MeshRegistry::init(VkDevice device, VmaAllocator allocator, VkDeviceSize in
     }
 }
 
-MeshAllocation MeshRegistry::allocateMesh(const void* vertexData, uint32_t vertexCount, uint32_t vertexSize,
-                                          const uint32_t* indexData, uint32_t indexCount) {
+uint32_t MeshRegistry::allocateMesh(const void* vertexData, uint32_t vertexCount, uint32_t vertexSize,
+                                    const uint32_t* indexData, uint32_t indexCount) {
     MeshAllocation allocation{};
     allocation.vertexOffset = nextVertexOffset;
     allocation.firstIndex = nextIndexOffset;
@@ -65,7 +65,8 @@ MeshAllocation MeshRegistry::allocateMesh(const void* vertexData, uint32_t verte
     nextVertexOffset += vertexCount;
     nextIndexOffset += indexCount;
 
-    return allocation;
+    allocations.push_back(allocation);
+    return static_cast<uint32_t>(allocations.size() - 1);
 }
 
 void MeshRegistry::destroy(VkDevice device, VmaAllocator allocator) {

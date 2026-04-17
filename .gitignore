@@ -4,3 +4,6 @@
 # Build directories
 /cmake-build-debug/
 /cmake-build-release/
+
+# Claude memory
+CLAUDE.md

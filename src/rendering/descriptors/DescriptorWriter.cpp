@@ -1,5 +1,7 @@
 #include "DescriptorWriter.h"
 
+
+
 DescriptorWriter& DescriptorWriter::writeBuffer(uint32_t binding, const AllocatedBuffer& buf,
                                                  VkDeviceSize offset, VkDeviceSize range,
                                                  VkDescriptorType type) {

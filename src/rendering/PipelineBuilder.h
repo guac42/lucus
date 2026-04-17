@@ -62,6 +62,7 @@ public:
     [[maybe_unused]] PipelineBuilder& clear();
 
     VulkanPipeline buildPipeline(VkDevice device);
+    VulkanPipeline buildComputePipeline(VkDevice device);
 
     [[maybe_unused]] PipelineBuilder& addShaderStage(const VkPipelineShaderStageCreateInfo& stageCreateInfo);
     [[maybe_unused]] PipelineBuilder& clearShaderStages();
