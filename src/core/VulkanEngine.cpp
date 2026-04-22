@@ -1358,6 +1358,8 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
     if (extensionsSupported) {
         SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device);
         swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
+    } else {
+        VulkanUtils::logger()->error("Device does not support required extensions!");
     }
 
     VkPhysicalDeviceFeatures supportedFeatures;
@@ -1365,7 +1367,10 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
 
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(device, &properties);
-    if (properties.limits.maxPerStageDescriptorSampledImages < 1024) return false;
+    if (properties.limits.maxPerStageDescriptorSampledImages < 1024) {
+        VulkanUtils::logger()->error("Device does not support enough descriptor sampled images!");
+        return false;
+    }
 
     VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures{};
     indexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
@@ -1377,6 +1382,7 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
     if (!indexingFeatures.descriptorBindingPartiallyBound ||
         !indexingFeatures.descriptorBindingSampledImageUpdateAfterBind ||
         !indexingFeatures.runtimeDescriptorArray) {
+        VulkanUtils::logger()->error("Device does not support required descriptor features!");
         return false;
     }
 
