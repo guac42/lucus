@@ -1,5 +1,6 @@
 #include "ShaderModule.h"
 
+#include "../utils/Logger.h"
 #include "../utils/VulkanUtils.h"
 
 ShaderModule ShaderModule::fromBinary(const std::vector<uint32_t>& bytes, VkDevice device) {
@@ -77,7 +78,7 @@ void ShaderModule::parseSource(const std::vector<uint32_t>& bytes) {
 
         if (opcode == ENTRY_POINT_OPCODE) {
             if (_stage != VK_SHADER_STAGE_FLAG_BITS_MAX_ENUM) {
-                VulkanUtils::logger()->warn("Shader modules with multiple entry points are not yet supported");
+                LUCUS_WARN("Shader modules with multiple entry points are not yet supported");
                 return;
             }
 

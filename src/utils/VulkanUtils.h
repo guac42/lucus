@@ -3,26 +3,13 @@
 
 #include <vector>
 #include <fstream>
+#include <optional>
+#include <functional>
 
-#include <fmt/base.h>
-#include <spdlog/spdlog.h>
-#include <spdlog/sinks/stdout_color_sinks.h>
 #include <vulkan/vulkan_core.h>
 
 
 namespace VulkanUtils {
-    static constexpr std::string LOGGER_NAME = "VulkanEngine";
-    static constexpr std::string VALIDATION_LOGGER_NAME = "ValidationLayer";
-
-    inline std::shared_ptr<spdlog::logger> _logger;
-    inline std::shared_ptr<spdlog::logger> _validationLogger;
-
-    void initLogger();
-    std::shared_ptr<spdlog::logger> logger();
-
-    void initValidationLogger();
-    std::shared_ptr<spdlog::logger> validationLogger();
-
     void printAvailableExtensions(const std::vector<VkExtensionProperties>& extensions);
     void printEnabledExtensions(const std::vector<const char*>& extensionNames);
     void printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices);

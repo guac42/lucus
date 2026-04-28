@@ -7,6 +7,7 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/hash.hpp>
 
+#include "../utils/Logger.h"
 #include "../utils/VulkanUtils.h"
 
 glm::vec3 evaluateTrefoil(const float s, const float t) {
@@ -105,7 +106,7 @@ Mesh Mesh::trefoil() {
     }
 
     if (mesh.vertices.size() == VERTEX_COUNT*6)
-        VulkanUtils::logger()->error( "Tessellation error vertex count == VERTEX_COUNT*6");
+        LUCUS_ERROR( "Tessellation error vertex count == VERTEX_COUNT*6");
 
     uint16_t n = 0;
     for (uint16_t i = 0; i < SLICES; i++) {
@@ -124,9 +125,9 @@ Mesh Mesh::trefoil() {
     }
 
     if (n != VERTEX_COUNT)
-        VulkanUtils::logger()->error( "Tessellation error n != VERTEX_COUNT ({} != {})", n, VERTEX_COUNT);
+        LUCUS_ERROR( "Tessellation error n != VERTEX_COUNT ({} != {})", n, VERTEX_COUNT);
     if (mesh.indices.size() == INDEX_COUNT)
-        VulkanUtils::logger()->error( "Tessellation error index count == INDEX_COUNT");
+        LUCUS_ERROR( "Tessellation error index count == INDEX_COUNT");
 
     return mesh;
 }

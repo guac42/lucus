@@ -1,91 +1,80 @@
 #include "VulkanUtils.h"
 
+#include "Logger.h"
+
 static constexpr const char* deviceTypeToString(const VkPhysicalDeviceType deviceType) {
-    switch (deviceType) {
-    case VK_PHYSICAL_DEVICE_TYPE_OTHER: return "Other";
-    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "Integrated GPU";
-    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "Discrete GPU";
-    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "Virtual GPU";
-    case VK_PHYSICAL_DEVICE_TYPE_CPU: return "CPU";
-    default: return "Unknown";
+    if (deviceType < VK_PHYSICAL_DEVICE_TYPE_MAX_ENUM) {
+        constexpr const char* deviceTypes[] = {
+            "Other",
+            "Integrated GPU",
+            "Discrete GPU",
+            "Virtual GPU",
+            "CPU"
+        };
+        return deviceTypes[deviceType];
     }
+    return "Unknown";
 }
 
 namespace VulkanUtils {
-    void initLogger() {
-        _logger = spdlog::stdout_color_mt(LOGGER_NAME);
-    }
-
-    std::shared_ptr<spdlog::logger> logger() {
-        return _logger;
-    }
-
-    void initValidationLogger() {
-        _validationLogger = spdlog::stdout_color_mt(VALIDATION_LOGGER_NAME);
-    }
-
-    std::shared_ptr<spdlog::logger> validationLogger() {
-        return _validationLogger;
-    }
-
     void printAvailableExtensions(const std::vector<VkExtensionProperties>& extensions) {
-        _logger->debug("/-------------------------------------------\\");
-        _logger->debug("| Vulkan Available Extensions ({: >2})          |", extensions.size());
-        _logger->debug("|-------------------------------------------|");
+        LUCUS_DEBUG("/-------------------------------------------\\");
+        LUCUS_DEBUG("| Vulkan Available Extensions ({: >2})          |", extensions.size());
+        LUCUS_DEBUG("|-------------------------------------------|");
         for (const auto& extension : extensions) {
-            _logger->debug("|   {:<39} |", extension.extensionName);
+            LUCUS_DEBUG("|   {:<39} |", extension.extensionName);
         }
-        _logger->debug("\\-------------------------------------------/");
+        LUCUS_DEBUG("\\-------------------------------------------/");
     }
 
     void printEnabledExtensions(const std::vector<const char*>& extensionNames) {
-        _logger->debug("/-------------------------------------------\\");
-        _logger->debug("| Enabled Extensions ({: >2})                   |", extensionNames.size());
-        _logger->debug("|-------------------------------------------|");
+        LUCUS_DEBUG("/-------------------------------------------\\");
+        LUCUS_DEBUG("| Enabled Extensions ({: >2})                   |", extensionNames.size());
+        LUCUS_DEBUG("|-------------------------------------------|");
         for (const auto extension : extensionNames) {
-            _logger->debug("|   {:<39} |", extension);
+            LUCUS_DEBUG("|   {:<39} |", extension);
         }
-        _logger->debug("\\-------------------------------------------/");
+        LUCUS_DEBUG("\\-------------------------------------------/");
     }
 
     void printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices) {
-        _logger->debug("/-------------------------------------------\\");
-        _logger->debug("| Physical Devices ({: >2})                     |", devices.size());
-        _logger->debug("|-------------------------------------------|");
+        LUCUS_DEBUG("/-------------------------------------------\\");
+        LUCUS_DEBUG("| Physical Devices ({: >2})                     |", devices.size());
+        LUCUS_DEBUG("|-------------------------------------------|");
         for (const auto& device : devices) {
             VkPhysicalDeviceProperties deviceProperties;
             vkGetPhysicalDeviceProperties(device, &deviceProperties);
 
-            _logger->debug("| {:<41} |", deviceProperties.deviceName);
-            _logger->debug("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
-            _logger->debug("|    ID: {:>34} |", deviceProperties.deviceID);
-            _logger->debug("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
+            LUCUS_DEBUG("| {:<41} |", deviceProperties.deviceName);
+            LUCUS_DEBUG("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
+            LUCUS_DEBUG("|    ID: {:>34} |", deviceProperties.deviceID);
+            LUCUS_DEBUG("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
                            VK_API_VERSION_MINOR(deviceProperties.apiVersion));
-            _logger->debug("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
+            LUCUS_DEBUG("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
         }
-        _logger->debug("\\-------------------------------------------/");
+        LUCUS_DEBUG("\\-------------------------------------------/");
     }
 
     void printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties) {
-        _logger->info("/-------------------------------------------\\");
-        _logger->info("| Selected Device ({:4})                    |", deviceProperties.deviceID);
-        _logger->info("|-------------------------------------------|");
-        _logger->info("| {:<41} |", deviceProperties.deviceName);
-        _logger->info("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
-        _logger->info("|    ID: {:>34} |", deviceProperties.deviceID);
-        _logger->info("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
+        LUCUS_INFO("/-------------------------------------------\\");
+        LUCUS_INFO("| Selected Device ({:4})                    |", deviceProperties.deviceID);
+        LUCUS_INFO("|-------------------------------------------|");
+        LUCUS_INFO("| {:<41} |", deviceProperties.deviceName);
+        LUCUS_INFO("|    Type: {:>32} |", deviceTypeToString(deviceProperties.deviceType));
+        LUCUS_INFO("|    ID: {:>34} |", deviceProperties.deviceID);
+        LUCUS_INFO("|    API Version: {:>23}.{:1} |", VK_API_VERSION_MAJOR(deviceProperties.apiVersion),
                       VK_API_VERSION_MINOR(deviceProperties.apiVersion));
-        _logger->info("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
-        _logger->info("\\-------------------------------------------/");
+        LUCUS_INFO("|    Driver Version: {:>22} |", deviceProperties.apiVersion);
+        LUCUS_INFO("\\-------------------------------------------/");
     }
 
     void printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties) {
-#define PRINT_LIMIT(name, value) _logger->debug("| {0}{1:>{2}} |", name, deviceProperties.limits.value, 51-sizeof(name));
+#define PRINT_LIMIT(name, value) LUCUS_DEBUG("| {0}{1:>{2}} |", name, deviceProperties.limits.value, 51-sizeof(name));
 
-        _logger->debug("/----------------------------------------------------\\");
-        _logger->debug("| Device Limits ({:4})                               |", deviceProperties.deviceID);
-        _logger->debug("| {:<50} |", deviceProperties.deviceName);
-        _logger->debug("|----------------------------------------------------|");
+        LUCUS_DEBUG("/----------------------------------------------------\\");
+        LUCUS_DEBUG("| Device Limits ({:4})                               |", deviceProperties.deviceID);
+        LUCUS_DEBUG("| {:<50} |", deviceProperties.deviceName);
+        LUCUS_DEBUG("|----------------------------------------------------|");
         PRINT_LIMIT("maxImageDimension1D", maxImageDimension1D)
         PRINT_LIMIT("maxImageDimension2D", maxImageDimension2D)
         PRINT_LIMIT("maxImageDimension3D", maxImageDimension3D)
@@ -138,7 +127,7 @@ namespace VulkanUtils {
         PRINT_LIMIT("maxFragmentDualSrcAttachments", maxFragmentDualSrcAttachments)
         PRINT_LIMIT("maxFragmentCombinedOutputResources", maxFragmentCombinedOutputResources)
         PRINT_LIMIT("maxComputeSharedMemorySize", maxComputeSharedMemorySize)
-        _logger->debug(
+        LUCUS_DEBUG(
             "| {0}{1:>{2}} |",
             "maxComputeWorkGroupCount",
             fmt::format(
@@ -150,7 +139,7 @@ namespace VulkanUtils {
             51 - sizeof("maxComputeWorkGroupCount")
         );
         PRINT_LIMIT("maxComputeWorkGroupInvocations", maxComputeWorkGroupInvocations)
-        _logger->debug(
+        LUCUS_DEBUG(
             "| {0}{1:>{2}} |",
             "maxComputeWorkGroupSize",
             fmt::format(
@@ -169,7 +158,7 @@ namespace VulkanUtils {
         PRINT_LIMIT("maxSamplerLodBias", maxSamplerLodBias)
         PRINT_LIMIT("maxSamplerAnisotropy", maxSamplerAnisotropy)
         PRINT_LIMIT("maxViewports", maxViewports)
-        _logger->debug(
+        LUCUS_DEBUG(
             "| {0}{1:>{2}} |",
             "maxViewportDimensions",
             fmt::format(
@@ -179,7 +168,7 @@ namespace VulkanUtils {
             ),
             51 - sizeof("maxViewportDimensions")
         );
-        _logger->debug(
+        LUCUS_DEBUG(
             "| {0}{1:>{2}} |",
             "viewportBoundsRange",
             fmt::format(
@@ -221,7 +210,7 @@ namespace VulkanUtils {
         PRINT_LIMIT("maxCullDistances", maxCullDistances)
         PRINT_LIMIT("maxCombinedClipAndCullDistances", maxCombinedClipAndCullDistances)
         PRINT_LIMIT("discreteQueuePriorities", discreteQueuePriorities)
-        _logger->debug(
+        LUCUS_DEBUG(
             "| {0}{1:>{2}} |",
             "pointSizeRange",
             fmt::format(
@@ -231,7 +220,7 @@ namespace VulkanUtils {
             ),
             51 - sizeof("pointSizeRange")
         );
-        _logger->debug(
+        LUCUS_DEBUG(
             "| {0}{1:>{2}} |",
             "lineWidthRange",
             fmt::format(
@@ -248,7 +237,7 @@ namespace VulkanUtils {
         PRINT_LIMIT("optimalBufferCopyOffsetAlignment", optimalBufferCopyOffsetAlignment)
         PRINT_LIMIT("optimalBufferCopyRowPitchAlignment", optimalBufferCopyRowPitchAlignment)
         PRINT_LIMIT("nonCoherentAtomSize", nonCoherentAtomSize)
-        _logger->debug("\\----------------------------------------------------/");
+        LUCUS_DEBUG("\\----------------------------------------------------/");
 
 #undef PRINT_LIMIT
     }

@@ -27,6 +27,7 @@
 #include "../rendering/PipelineBuilder.h"
 #include "ShaderModule.h"
 #include "../rendering/descriptors/DescriptorWriter.h"
+#include "../utils/Logger.h"
 #include "../utils/VulkanUtils.h"
 
 // Layers required for validation
@@ -62,14 +63,14 @@ static float randFloat(const float low, const float high) {
     return low + static_cast<float>(rand()) / (RAND_MAX / (high - low));
 }
 
-static constexpr spdlog::level::level_enum messageSeverityToLoggerLevel(
-    const VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity) {
+static void debugLog(
+    const VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, const char* message) {
     switch (messageSeverity) {
-    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT: return spdlog::level::trace;
-    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT: return spdlog::level::info;
-    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT: return spdlog::level::warn;
-    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT: return spdlog::level::err;
-    default: return spdlog::level::off;
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT: return LUCUS_TRACE(message);
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT: return LUCUS_INFO(message);
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT: return LUCUS_WARN(message);
+    case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT: return LUCUS_ERROR(message);
+    default: return;
     }
 }
 
@@ -78,7 +79,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     VkDebugUtilsMessageTypeFlagsEXT messageType,
     const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
     void* pUserData) {
-    VulkanUtils::validationLogger()->log(messageSeverityToLoggerLevel(messageSeverity), pCallbackData->pMessage);
+    debugLog(messageSeverity, pCallbackData->pMessage);
 
     return VK_FALSE;
 }
@@ -139,8 +140,6 @@ VulkanEngine::VulkanEngine(const int width, const int height)
 }
 
 void VulkanEngine::run() {
-    VulkanUtils::initLogger();
-
     setupScene();
     initWindow();
     initVulkan();
@@ -330,9 +329,6 @@ void VulkanEngine::createInstance() {
     if (enableValidationLayers) {
         createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
         createInfo.ppEnabledLayerNames = validationLayers.data();
-
-        // Initialize the logger for validation layer
-        VulkanUtils::initValidationLogger();
 
         populateDebugMessengerCreateInfo(debugCreateInfo);
         createInfo.pNext = (VkDebugUtilsMessengerCreateInfoEXT*)&debugCreateInfo;
@@ -649,7 +645,7 @@ void VulkanEngine::createDeferredResources() {
 }
 
 void VulkanEngine::createDescriptorSetLayout() {
-    VulkanUtils::logger()->debug("Creating descriptor set layouts");
+    LUCUS_DEBUG("Creating descriptor set layouts");
 
     std::array<VkDescriptorSetLayoutBinding, 3> computeUboLayoutBindings{
         {
@@ -823,7 +819,7 @@ void VulkanEngine::createDescriptorSetLayout() {
 }
 
 void VulkanEngine::createPipelines() {
-    VulkanUtils::logger()->debug("Creating graphics pipelines");
+    LUCUS_DEBUG("Creating graphics pipelines");
 
     // The chosen depth format
     VkFormat depthFormat = findDepthFormat();
@@ -1144,7 +1140,7 @@ void VulkanEngine::createOITResources() {
 }
 
 void VulkanEngine::populateUniformBuffers() {
-    VulkanUtils::logger()->debug("Populating uniform buffers");
+    LUCUS_DEBUG("Populating uniform buffers");
 
     const glm::vec3 blueDiffuse  = glm::vec3(0.0f, 0.5f, 0.9f);
     const glm::vec3 blueSpecular = glm::vec3(1.0f, 1.0f, 1.0f);
@@ -1232,7 +1228,7 @@ void VulkanEngine::createDescriptorPool() {
 }
 
 void VulkanEngine::initBindlessDescriptors() {
-    VulkanUtils::logger()->debug("Initializing bindless descriptors");
+    LUCUS_DEBUG("Initializing bindless descriptors");
 
     // Register existing textures and patch material 0 with the actual texture indices.
     const uint32_t albedoIndex = textureRegistry.registerTexture(textureAlbedo.view, linearSampler);
@@ -1305,7 +1301,7 @@ void VulkanEngine::createSyncObjects() {
 }
 
 void VulkanEngine::cleanupSwapChain() {
-    VulkanUtils::logger()->debug("Cleaning up Swap Chain...");
+    LUCUS_DEBUG("Cleaning up Swap Chain...");
 
     depthImage.destroy(allocator, device);
 
@@ -1326,7 +1322,7 @@ void VulkanEngine::cleanupSwapChain() {
 }
 
 void VulkanEngine::recreateSwapChain() {
-    VulkanUtils::logger()->debug("Recreating Swap Chain...");
+    LUCUS_DEBUG("Recreating Swap Chain...");
 
     windowWidth = 0;
     windowHeight = 0;
@@ -1359,7 +1355,7 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
         SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device);
         swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
     } else {
-        VulkanUtils::logger()->error("Device does not support required extensions!");
+        LUCUS_ERROR("Device does not support required extensions!");
     }
 
     VkPhysicalDeviceFeatures supportedFeatures;
@@ -1368,7 +1364,7 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(device, &properties);
     if (properties.limits.maxPerStageDescriptorSampledImages < 1024) {
-        VulkanUtils::logger()->error("Device does not support enough descriptor sampled images!");
+        LUCUS_ERROR("Device does not support enough descriptor sampled images!");
         return false;
     }
 
@@ -1382,7 +1378,7 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
     if (!indexingFeatures.descriptorBindingPartiallyBound ||
         !indexingFeatures.descriptorBindingSampledImageUpdateAfterBind ||
         !indexingFeatures.runtimeDescriptorArray) {
-        VulkanUtils::logger()->error("Device does not support required descriptor features!");
+        LUCUS_ERROR("Device does not support required descriptor features!");
         return false;
     }
 
@@ -1521,7 +1517,7 @@ bool VulkanEngine::hasStencilComponent(const VkFormat format) {
 AllocatedImage VulkanEngine::createTextureImage(const std::string& filename, VkFormat format) const {
     int texWidth, texHeight, texChannels;
 
-    VulkanUtils::logger()->debug("Loading image at {}", filename);
+    LUCUS_DEBUG("Loading image at {}", filename);
 
     stbi_uc* pixels = stbi_load(filename.c_str(), &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);
     VkDeviceSize imageSize = texWidth * texHeight * 4;
@@ -1530,7 +1526,7 @@ AllocatedImage VulkanEngine::createTextureImage(const std::string& filename, VkF
         throw std::runtime_error("failed to load texture image!");
     }
 
-    VulkanUtils::logger()->debug("Loaded {}x{} image with {} channels", texWidth, texHeight, texChannels);
+    LUCUS_DEBUG("Loaded {}x{} image with {} channels", texWidth, texHeight, texChannels);
 
     AllocatedImage img = VulkanImage::createGpuImage(
         allocator,
@@ -1638,7 +1634,7 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) {
         recordOITDraw(imageIndex);
         break;
     default:
-        VulkanUtils::logger()->error("Unknown rendering system: {}", static_cast<int>(renderingSystem));
+        LUCUS_ERROR("Unknown rendering system: {}", static_cast<int>(renderingSystem));
         break;
     }
 
@@ -2425,7 +2421,7 @@ void VulkanEngine::fetchRenderTimeResult() {
     );
 
     if (result == VK_NOT_READY) {
-        VulkanUtils::logger()->debug("Query result not ready yet!");
+        LUCUS_DEBUG("Query result not ready yet!");
         return;
     }
     if (result == VK_SUCCESS) {
@@ -2657,7 +2653,7 @@ void VulkanEngine::updateUniformBuffer() {
 }
 
 void VulkanEngine::cleanup() {
-    VulkanUtils::logger()->info("Cleaning up...");
+    LUCUS_INFO("Cleaning up...");
 
     cleanupSwapChain();
 
@@ -2756,20 +2752,20 @@ void VulkanEngine::handleKeyEvent(const int key, const int action) {
 
         case GLFW_KEY_1:
             renderingSystem = RenderingSystem::Normal;
-            VulkanUtils::logger()->info("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
+            LUCUS_INFO("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
             break;
         case GLFW_KEY_2:
             renderingSystem = RenderingSystem::Deferred;
-            VulkanUtils::logger()->info("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
+            LUCUS_INFO("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
             break;
         case GLFW_KEY_3:
             renderingSystem = RenderingSystem::Oit;
-            VulkanUtils::logger()->info("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
+            LUCUS_INFO("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
             break;
 
         case GLFW_KEY_D:
             dancing = !dancing;
-            VulkanUtils::logger()->info("Dancing set to: {}", dancing ? "ON" : "OFF");
+            LUCUS_INFO("Dancing set to: {}", dancing ? "ON" : "OFF");
             break;
 
         default: break;

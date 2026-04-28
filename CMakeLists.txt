@@ -38,7 +38,9 @@ set(SOURCE_FILES main.cpp
         src/rendering/descriptors/DescriptorWriter.h
         src/rendering/DrawList.cpp
         src/rendering/DrawList.h
-        src/utils/AveragedValue.h)
+        src/utils/AveragedValue.h
+        src/utils/Logger.cpp
+        src/utils/Logger.h)
 
 # Add other dependencies (glfw, glm, etc.)
 add_subdirectory(deps)

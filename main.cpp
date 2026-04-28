@@ -1,20 +1,15 @@
-#include "src/core/VulkanEngine.h"
-
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
 
-#include <spdlog/spdlog.h>
+#include "src/utils/Logger.h"
+#include "src/core/VulkanEngine.h"
 
 int main() {
     srand(1234);
 
+    LUCUS_LOGGER_INIT;
+
     VulkanEngine engine;
-
-    #ifndef NDEBUG
-    spdlog::set_level(spdlog::level::debug);
-    #endif
-
-    spdlog::set_pattern("[%H:%M:%S.%e] [%n] [%^%l%$] %v");
 
     try {
         engine.run();
