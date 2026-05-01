@@ -1,6 +1,11 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+#extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "include/global_set.glsl"
+#include "include/bindless_structs.glsl"
+#include "include/bindless_set.glsl"
 
 // Set according to the device's maxPreferredTaskWorkGroupInvocations
 const uint TASK_SHADER_DISPATCH_X = 32;
@@ -10,7 +15,6 @@ layout(local_size_x = TASK_SHADER_DISPATCH_X) in;
 struct MeshletPayload {
     uint drawIndex;
     uint meshletBaseIndex;
-    uint groupMeshletOffset;
 
     uint8_t meshletIndices[TASK_SHADER_DISPATCH_X];
 };
@@ -36,10 +40,12 @@ layout(set = 1, binding = 1) readonly buffer MeshletBuffer  { Meshlet  meshlets[
 
 // --- Frustum cull: true if sphere is inside all 6 planes ---
 // planes should be in the same space as the sphere center (world space here)
-bool frustumCull(vec3 center, float radius, vec4 planes[6]) {
+bool frustumCull(vec4 sphere, vec4 planes[6]) {
     for (int i = 0; i < 6; i++) {
-        if (dot(planes[i].xyz, center) + planes[i].w < -radius)
-        return false;
+        float dist = dot(planes[i].xyz, sphere.xyz) + planes[i].w;
+        if (dist < -sphere.w) {
+            return false;
+        }
     }
     return true;
 }
@@ -73,5 +79,60 @@ void extractFrustumPlanes(mat4 vp, out vec4 planes[6]) {
 }
 
 void main() {
+    uint8_t localID      = uint8_t(gl_LocalInvocationID.x);
+    uint batchBase    = gl_WorkGroupID.x * TASK_SHADER_DISPATCH_X;
+    uint meshletIndex = batchBase + gl_LocalInvocationID.x;
 
+    DrawData draw = draws[pc.drawOffset];
+    mat4 model     = transformToMat4(transforms[draw.transformIndex]);
+    mat4 viewProj = globals.proj * globals.view;
+
+    vec4 frustumPlanes[6];
+    extractFrustumPlanes(viewProj, frustumPlanes);
+
+    bool visible = false;
+
+    // TODO: This is incredibly broken, don't pass the meshlet count this way
+    if (meshletIndex < draw._pad0) {
+        Meshlet m = meshlets[meshletIndex];
+
+        // Transform bounding sphere center to world space
+        vec3 worldCenter = vec3(model * vec4(m.boundingSphere.xyz, 1.0));
+        float worldRadius = m.boundingSphere.w * length(vec3(model[0])); // uniform scale only
+        vec4 worldBounds = vec4(worldCenter, worldRadius);
+
+        // Transform cone to world space
+        vec3 worldApex = vec3(model * vec4(m.coneApex, 1.0));
+        vec3 worldAxis = normalize(mat3(model) * m.coneAxis);
+
+        // Frustum cull
+        visible = frustumCull(worldBounds, frustumPlanes);
+
+        // Cone cull (only if passed frustum)
+        if (visible) {
+            vec3 worldConeAxis = normalize(mat3(model) * m.coneAxis);
+            vec3 cameraToCenter = worldCenter - globals.camera;
+            float centerDist = length(cameraToCenter);
+
+            // dot(center - camera, axis) >= cutoff * dist + radius
+            if (dot(cameraToCenter, worldConeAxis) >= m.coneCutoff * centerDist + worldRadius) {
+                visible = false;  // Backface culled
+            }
+        }
+    }
+
+    // Compact surviving meshlets using subgroup ballot
+    uvec4 ballot       = subgroupBallot(visible);
+    uint  survivorCount = subgroupBallotBitCount(ballot);
+    uint  slot          = subgroupBallotExclusiveBitCount(ballot);
+
+    if (localID == 0) {
+        payload.drawIndex        = pc.drawOffset + gl_WorkGroupID.y;
+        payload.meshletBaseIndex = batchBase;
+    }
+
+    if (visible)
+        payload.meshletIndices[slot] = localID; // local offset into batch
+
+    EmitMeshTasksEXT(survivorCount, 1, 1);
 }

@@ -472,6 +472,7 @@ void VulkanEngine::createLogicalDevice() {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         .pNext = &deviceFeatures13,
         .storageBuffer8BitAccess = VK_TRUE,
+        .shaderInt8 = VK_TRUE,
         .shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
         .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
         .descriptorBindingPartiallyBound = VK_TRUE,
@@ -724,7 +725,7 @@ void VulkanEngine::createPipelines() {
         ShaderModule fragModule = ShaderModule::fromFile("shaders/meshShader.f.spv", device);
 
         const VkPushConstantRange drawIndexPush{
-            .stageFlags = VK_SHADER_STAGE_MESH_BIT_EXT,
+            .stageFlags = VK_SHADER_STAGE_TASK_BIT_EXT,
             .offset = 0,
             .size = sizeof(uint32_t),
         };
@@ -940,7 +941,8 @@ void VulkanEngine::populateUniformBuffers() {
         const uint32_t idx = 1;
         const glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f));
         transforms.push_back(packTransform(m));
-        draws.push_back({1, idx, modelAlloc.vertexOffset, 0});
+        // TODO: This is incredibly broken, don't pass the meshlet count this way
+        draws.push_back({1, idx, modelAlloc.vertexOffset, static_cast<uint32_t>(primaryMesh.getMeshlets().size())});
     }
 
     // Draws 1 … MODEL_INSTANCES/2: blue models (opaque, material 1)
@@ -1146,7 +1148,7 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
         return false;
     }
 
-    if (!deviceFeatures12.storageBuffer8BitAccess) {
+    if (!deviceFeatures12.storageBuffer8BitAccess || !deviceFeatures12.shaderInt8) {
         LUCUS_ERROR("Device does not support required shader features!");
         return false;
     }
@@ -1538,16 +1540,16 @@ void VulkanEngine::recordDraw(const uint32_t imageIndex) {
     {
         const auto& alloc = meshRegistry.getMesh(modelMeshIndex);
 
-        vkCmdPushConstants(currentFrame.commandBuffer, meshPipelineLayout, VK_SHADER_STAGE_MESH_BIT_EXT, 0, sizeof(uint32_t), &drawIndex);
+        vkCmdPushConstants(currentFrame.commandBuffer, meshPipelineLayout, VK_SHADER_STAGE_TASK_BIT_EXT, 0, sizeof(uint32_t), &drawIndex);
 
         // This is set in the task shader according to the device's maxPreferredTaskWorkGroupInvocations
         constexpr uint32_t taskDispatchX = 32;
         uint32_t xCount = (primaryMesh.getMeshlets().size() + (taskDispatchX - 1)) / taskDispatchX;
-        vkCmdDrawMeshTasksEXT(currentFrame.commandBuffer, xCount, 1, 1);
+        vkCmdDrawMeshTasksEXT(currentFrame.commandBuffer, xCount, MODEL_INSTANCES, 1);
 
-        stats.triangleCount += alloc.indexCount / 3;
+        stats.triangleCount += MODEL_INSTANCES * (alloc.indexCount / 3);
         stats.drawCallCount++;
-        drawIndex += 1;
+        drawIndex += MODEL_INSTANCES;
     }
 
     vkCmdEndRendering(currentFrame.commandBuffer);

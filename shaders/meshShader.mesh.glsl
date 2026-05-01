@@ -6,8 +6,11 @@
 #include "include/bindless_structs.glsl"
 #include "include/bindless_set.glsl"
 
+// #define DEBUG
+
 const uint MAX_VERTS = 64;
 const uint MAX_TRIS  = 126;
+const uint TASK_SHADER_DISPATCH_X = 32;
 
 layout(local_size_x = 32) in;
 layout(triangles, max_vertices = MAX_VERTS, max_primitives = MAX_TRIS) out;
@@ -35,6 +38,14 @@ struct Meshlet {
     uint triangleCount;
 };
 
+struct MeshletPayload {
+    uint drawIndex;
+    uint meshletBaseIndex;
+
+    uint8_t meshletIndices[TASK_SHADER_DISPATCH_X];
+};
+taskPayloadSharedEXT MeshletPayload payload;
+
 layout(set = 1, binding = 0) readonly buffer VertexBuffer   { Vertex   vertices[];        };
 layout(set = 1, binding = 1) readonly buffer MeshletBuffer  { Meshlet  meshlets[];         };
 layout(set = 1, binding = 2) readonly buffer MeshletVerts   { uint     meshletVertices[];  };
@@ -45,22 +56,29 @@ layout(location = 0) out vec3 outPos[];
 layout(location = 1) out vec3 outNormal[];
 layout(location = 2) out vec2 outUV[];
 layout(location = 3) perprimitiveEXT out uint outMatIndex[];
+
+#ifdef DEBUG
 layout(location = 4) out vec3 outColor[];
+#endif
 
 void main()
 {
-    uint meshletIndex = gl_WorkGroupID.x;
+    uint8_t localMeshletOffset = payload.meshletIndices[gl_WorkGroupID.x];
+    uint meshletIndex       = payload.meshletBaseIndex + localMeshletOffset;
+
     Meshlet m = meshlets[meshletIndex];
-    DrawData draw = draws[pc.drawOffset];
+    DrawData draw = draws[payload.drawIndex];
     mat4 model     = transformToMat4(transforms[draw.transformIndex]);
     mat3 normalMat = transpose(inverse(mat3(model)));
 
+#ifdef DEBUG
     uint hash = meshletIndex * 747796405u + 2891336453u;
     vec3 color = vec3(
         (hash & 0xFFu) / 255.0,
         ((hash >> 8) & 0xFFu) / 255.0,
         ((hash >> 16) & 0xFFu) / 255.0
     );
+#endif
 
     SetMeshOutputsEXT(m.vertexCount, m.triangleCount);
 
@@ -72,7 +90,9 @@ void main()
         outPos[i] = vec3(model * vec4(v.position, 1.0));
         outNormal[i] = normalMat * v.normal;
         outUV[i]     = vec2(v.uvX, v.uvY);
+#ifdef DEBUG
         outColor[i] = color;
+#endif
     }
 
     for (uint i = gl_LocalInvocationIndex; i < m.triangleCount; i += gl_WorkGroupSize.x) {

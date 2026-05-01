@@ -5,11 +5,15 @@
 #include "include/bindless_structs.glsl"
 #include "include/bindless_set.glsl"
 
+// #define DEBUG
+
 layout(location = 0) in vec3 fragPos;
 layout(location = 1) in vec3 fragNormal;
 layout(location = 2) in vec2 fragTexCoord;
 layout(location = 3) perprimitiveEXT flat in uint matIndex;
+#ifdef DEBUG
 layout(location = 4) in vec3 fragColor;
+#endif
 
 layout(location = 0) out vec4 outColor;
 
@@ -40,6 +44,10 @@ void main() {
     vec3 diffuse  = globals.lightColor * diff * albedo;
     vec3 specular = globals.lightColor * spec * mat.phongSpecular.rgb;
 
-    // outColor = vec4(ambient + diffuse + specular, 1.0);
+
+#ifdef DEBUG
     outColor = vec4(fragColor, 1.0);
+#else
+    outColor = vec4(ambient + diffuse + specular, 1.0);
+#endif
 }
