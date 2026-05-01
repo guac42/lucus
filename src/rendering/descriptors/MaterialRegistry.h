@@ -20,7 +20,6 @@ public:
     void destroy(VmaAllocator allocator);
 
     [[nodiscard]] VkBuffer getBuffer() const { return materialBuffer.buffer; }
-    [[nodiscard]] bool isTransparent(uint32_t materialIndex) const { return materials[materialIndex].materialFlags & MaterialFlags::TRANSPARENT; }
     [[nodiscard]] const MaterialData& getMaterialData(uint32_t materialIndex) const { return materials[materialIndex]; }
     [[nodiscard]] uint32_t materialCount() const { return static_cast<uint32_t>(materials.size()); }
 

@@ -1,5 +1,9 @@
 #include "Mesh.h"
 
+#include <meshoptimizer.h>
+#include <fastgltf/core.hpp>
+#include <fastgltf/types.hpp>
+#include <fastgltf/tools.hpp>
 #include <tiny_obj_loader.h>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
@@ -38,6 +42,15 @@ glm::vec3 evaluateTrefoil(const float s, const float t) {
     return range;
 }
 
+Mesh::Vertex::Vertex(const glm::vec3 pos, const glm::vec3 normal, const glm::vec2 texCoord) {
+    this->pos = pos;
+    this->normal = normal;
+    texCoordX = texCoord.x;
+    texCoordY = texCoord.y;
+}
+
+Mesh::Vertex::Vertex(const glm::vec3 pos, const glm::vec3 normal) : Vertex(pos, normal, glm::vec2(0.0f, 0.0f)) {}
+
 VkVertexInputBindingDescription Mesh::Vertex::getBindingDescription() {
     VkVertexInputBindingDescription bindingDescription{
         .binding = 0,
@@ -48,26 +61,20 @@ VkVertexInputBindingDescription Mesh::Vertex::getBindingDescription() {
     return bindingDescription;
 }
 
-std::array<VkVertexInputAttributeDescription, 3> Mesh::Vertex::getAttributeDescriptions() {
-    std::array<VkVertexInputAttributeDescription, 3> attributeDescriptions{
+std::array<VkVertexInputAttributeDescription, 2> Mesh::Vertex::getAttributeDescriptions() {
+    std::array<VkVertexInputAttributeDescription, 2> attributeDescriptions{
         {
             {
                 .location = 0,
                 .binding = 0,
-                .format = VK_FORMAT_R32G32B32_SFLOAT,
+                .format = VK_FORMAT_R32G32B32A32_SFLOAT,
                 .offset = offsetof(Vertex, pos),
             },
             {
                 .location = 1,
                 .binding = 0,
-                .format = VK_FORMAT_R32G32B32_SFLOAT,
+                .format = VK_FORMAT_R32G32B32A32_SFLOAT,
                 .offset = offsetof(Vertex, normal),
-            },
-            {
-                .location = 2,
-                .binding = 0,
-                .format = VK_FORMAT_R32G32_SFLOAT,
-                .offset = offsetof(Vertex, texCoord),
             }
         }
     };
@@ -98,10 +105,10 @@ Mesh Mesh::trefoil() {
             const glm::vec3 v = evaluateTrefoil(s, t + E) - p;
             const glm::vec3 n = glm::normalize( glm::cross(u, v) );
 
-            mesh.vertices.push_back({
-                .pos = p,
-                .normal = n,
-            });
+            mesh.vertices.push_back(Vertex(
+                p,
+                n
+            ));
         }
     }
 
@@ -175,10 +182,8 @@ Mesh Mesh::loadObj(const std::string& modelPath) {
             };
 
             if (!attrib.texcoords.empty()) {
-                vertex.texCoord = {
-                    attrib.texcoords[2 * index.texcoord_index + 0],
-                    attrib.texcoords[2 * index.texcoord_index + 1]
-                };
+                vertex.texCoordX = attrib.texcoords[2 * index.texcoord_index + 0];
+                vertex.texCoordY = attrib.texcoords[2 * index.texcoord_index + 1];
             }
 
             if (!uniqueVertices.contains(vertex)) {
@@ -193,17 +198,175 @@ Mesh Mesh::loadObj(const std::string& modelPath) {
     return mesh;
 }
 
+Mesh Mesh::loadGltf(const std::filesystem::path& modelPath) {
+    // Creates a Parser instance. Optimally, you should reuse this across loads, but don't use it
+    // across threads. To enable extensions, you have to pass them into the parser's constructor.
+    fastgltf::Parser parser;
+
+    // The GltfDataBuffer class contains static factories which create a buffer for holding the
+    // glTF data. These return Expected<GltfDataBuffer>, which can be checked if an error occurs.
+    // The parser accepts any subtype of GltfDataGetter, which defines an interface for reading
+    // chunks of the glTF file for the Parser to handle. fastgltf provides a few predefined classes
+    // which inherit from GltfDataGetter, so choose whichever fits your usecase the best.
+    auto data = fastgltf::GltfDataBuffer::FromPath(modelPath);
+    if (data.error() != fastgltf::Error::None) {
+        // The file couldn't be loaded, or the buffer could not be allocated.
+        LUCUS_ERROR("Failed to open glTF file ({}): {}", modelPath.filename().string(), fastgltf::getErrorMessage(data.error()));
+        throw std::runtime_error("Error opening glTF file.");
+    }
+
+    // This loads the glTF file into the gltf object and parses the JSON.
+    // It automatically detects whether this is a JSON-based or binary glTF.
+    // If you know the type, you can also use loadGltfJson or loadGltfBinary.
+    auto asset = parser.loadGltf(data.get(), modelPath.parent_path(), fastgltf::Options::LoadExternalBuffers);
+    if (const auto error = asset.error(); error != fastgltf::Error::None) {
+        // Some error occurred while reading the buffer, parsing the JSON, or validating the data.
+        LUCUS_ERROR("Failed to load glTF file: {}", fastgltf::getErrorMessage(error));
+        throw std::runtime_error("Error loading glTF file.");
+    }
+
+    Mesh mesh;
+
+    fastgltf::Asset gltf = std::move(asset.get());
+    // TODO: Make this more adaptive
+    assert(gltf.meshes.size() == 1);
+    assert(gltf.meshes[0].primitives.size() == 1);
+    assert(gltf.nodes.size() == 1);
+
+    fastgltf::Primitive& modelPrimitive = gltf.meshes[0].primitives[0];
+
+    std::vector<Vertex> primitiveVertices;
+    std::vector<uint32_t> primitiveIndices;
+
+    // INDICES
+    const fastgltf::Accessor& indexAccessor = gltf.accessors[modelPrimitive.indicesAccessor.value()];
+    primitiveIndices.reserve(indexAccessor.count);
+
+    fastgltf::iterateAccessor<std::uint32_t>(gltf, indexAccessor, [&](const std::uint32_t idx) {
+        primitiveIndices.push_back(idx);
+    });
+
+    // POSITION (REQUIRED)
+    const fastgltf::Attribute* positionIt = modelPrimitive.findAttribute("POSITION");
+    const fastgltf::Accessor& posAccessor = gltf.accessors[positionIt->accessorIndex];
+    primitiveVertices.resize(posAccessor.count);
+
+    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(gltf, posAccessor, [&](fastgltf::math::fvec3 v, const size_t index) {
+        primitiveVertices[index].pos = {v.x(), v.y(), v.z()};
+    });
+
+    // NORMAL (REQUIRED)
+    const fastgltf::Attribute* normalIt = modelPrimitive.findAttribute("NORMAL");
+    const fastgltf::Accessor& normalAccessor = gltf.accessors[normalIt->accessorIndex];
+    if (primitiveVertices.size() != normalAccessor.count) {
+        LUCUS_ERROR("Normal accessor count ({}) does not match position accessor count ({})", normalAccessor.count, primitiveVertices.size());
+        throw std::runtime_error("Normal accessor count does not match position accessor count.");
+    }
+
+    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(gltf, normalAccessor, [&](fastgltf::math::fvec3 v, const size_t index) {
+        primitiveVertices[index].normal = {v.x(), v.y(), v.z()};
+    });
+
+    // TEXCOORD_0
+    const fastgltf::Attribute* texcoordIt = modelPrimitive.findAttribute("TEXCOORD_0");
+    if (texcoordIt != modelPrimitive.attributes.end()) {
+        const fastgltf::Accessor& texcoordAccessor = gltf.accessors[texcoordIt->accessorIndex];
+        if (primitiveVertices.size() != texcoordAccessor.count) {
+            LUCUS_ERROR("Texcoord accessor count ({}) does not match position accessor count ({})", texcoordAccessor.count, primitiveVertices.size());
+            throw std::runtime_error("Texcoord accessor count does not match position accessor count.");
+        }
+
+        fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(gltf, texcoordAccessor, [&](fastgltf::math::fvec2 v, const size_t index) {
+            primitiveVertices[index].texCoordX = v.x();
+            primitiveVertices[index].texCoordY = v.y();
+        });
+    }
+
+    // Best for Nvidia architectures
+    const size_t maxVertices = 64;
+    const size_t maxTriangles = 126;
+
+    size_t maxMeshlets = meshopt_buildMeshletsBound(primitiveIndices.size(), maxVertices, maxTriangles);
+    std::vector<meshopt_Meshlet> meshlets(maxMeshlets);
+    std::vector<unsigned int> meshletVertices(primitiveIndices.size());
+    std::vector<unsigned char> meshletTriangles(primitiveIndices.size());
+
+    std::vector<uint32_t> primitiveVertexPositions;
+    meshlets.resize(meshopt_buildMeshlets(&meshlets[0], &meshletVertices[0], &meshletTriangles[0],
+                                          primitiveIndices.data(), primitiveIndices.size(),
+                                          reinterpret_cast<const float*>(primitiveVertices.data()), primitiveVertices.size(), sizeof(Vertex),
+                                          maxVertices, maxTriangles, 0.f));
+
+    // Optimize each meshlet's micro index buffer/vertex layout individually
+    for (auto& meshlet : meshlets) {
+        // TODO: benchmark experimental optimization using meshopt_optimizeMeshletLevel (below is equivalent to level 0)
+        meshopt_optimizeMeshlet(&meshletVertices[meshlet.vertex_offset], &meshletTriangles[meshlet.triangle_offset], meshlet.triangle_count, meshlet.vertex_count);
+    }
+
+    // Trim the meshlet data to minimize waste for meshletVertices/meshletTriangles
+    {
+        const meshopt_Meshlet& last = meshlets.back();
+        meshletVertices.resize(last.vertex_offset + last.vertex_count);
+        meshletTriangles.resize(last.triangle_offset + last.triangle_count * 3);
+    }
+
+    for (const meshopt_Meshlet& meshlet : meshlets) {
+        meshopt_Bounds bounds = meshopt_computeMeshletBounds(
+            &meshletVertices[meshlet.vertex_offset],
+            &meshletTriangles[meshlet.triangle_offset],
+            meshlet.triangle_count,
+            reinterpret_cast<const float*>(primitiveVertices.data()),
+            primitiveVertices.size(),
+            sizeof(Vertex)
+        );
+
+        mesh.meshlets.push_back({
+            .boundingSphere = {bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius},
+
+            .coneApex = {bounds.cone_apex[0], bounds.cone_apex[1], bounds.cone_apex[2]},
+            .coneCutoff = bounds.cone_cutoff,
+
+            .coneAxis = {bounds.cone_axis[0], bounds.cone_axis[1], bounds.cone_axis[2]},
+
+            .meshletVerticesOffset = meshlet.vertex_offset,
+            .meshletTriangleOffset = meshlet.triangle_offset,
+            .meshletVerticesCount = meshlet.vertex_count,
+            .meshletTriangleCount = meshlet.triangle_count,
+        });
+    }
+
+    mesh.vertices = std::move(primitiveVertices);
+    mesh.indices = std::move(primitiveIndices);
+
+    mesh.meshletVertices = std::move(meshletVertices);
+    mesh.meshletTriangles = std::move(meshletTriangles);
+
+    return mesh;
+}
+
 const std::vector<Mesh::Vertex>& Mesh::getVertices() const {
     return vertices;
 }
 
-const std::vector<uint16_t>& Mesh::getIndices() const {
+const std::vector<uint32_t>& Mesh::getIndices() const {
     return indices;
+}
+
+const std::vector<uint32_t>& Mesh::getMeshletVertices() const {
+    return meshletVertices;
+}
+
+const std::vector<uint8_t>& Mesh::getMeshletTriangles() const {
+    return meshletTriangles;
+}
+
+const std::vector<Mesh::Meshlet>& Mesh::getMeshlets() const {
+    return meshlets;
 }
 
 std::size_t std::hash<Mesh::Vertex>::operator()(const Mesh::Vertex& vertex) const noexcept {
     const std::size_t h1 = std::hash<glm::vec3>{}(vertex.pos);
     const std::size_t h2 = std::hash<glm::vec3>{}(vertex.normal);
-    const std::size_t h3 = std::hash<glm::vec2>{}(vertex.texCoord);
+    const std::size_t h3 = std::hash<glm::vec2>{}({vertex.texCoordX, vertex.texCoordY});
     return (h1 ^ h2 << 1) >> 1 ^ h3 << 1;
 }

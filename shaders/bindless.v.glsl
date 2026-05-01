@@ -5,9 +5,8 @@
 #include "include/bindless_set.glsl"
 
 // Vertex attributes
-layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inNormal;
-layout(location = 2) in vec2 inTexCoord;
+layout(location = 0) in vec4 inPosition; // position.xyz + uv.x
+layout(location = 1) in vec4 inNormal; // normal.xyz + uv.y
 
 // Outputs to fragment shader
 layout(location = 0) out vec3 fragPos;
@@ -20,11 +19,11 @@ void main() {
     mat4     model     = transformToMat4(transforms[draw.transformIndex]);
     mat3     normalMat = transpose(inverse(mat3(model)));
 
-    fragPos      = vec3(model * vec4(inPosition, 1.0));
-    fragNormal   = normalMat * inNormal;
-    fragTexCoord = inTexCoord;
+    fragPos      = vec3(model * vec4(inPosition.xyz, 1.0));
+    fragNormal   = normalMat * inNormal.xyz;
+    fragTexCoord = vec2(inPosition.w, inNormal.w);
 
     matIndex = draw.materialIndex;
 
-    gl_Position = globals.proj * globals.view * model * vec4(inPosition, 1.0);
+    gl_Position = globals.proj * globals.view * model * vec4(inPosition.xyz, 1.0);
 }

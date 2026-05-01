@@ -15,6 +15,7 @@ namespace VulkanUtils {
     void printDevicesAndInfos(const std::vector<VkPhysicalDevice>& devices);
     void printSelectedDevice(const VkPhysicalDeviceProperties& deviceProperties);
     void printDeviceLimits(const VkPhysicalDeviceProperties& deviceProperties);
+    void printMeshShaderLimits(const VkPhysicalDeviceMeshShaderPropertiesEXT& meshShaderProperties);
 
     template<std::integral T = char>
     std::optional<std::vector<T>> readFile(const std::string& filePath);

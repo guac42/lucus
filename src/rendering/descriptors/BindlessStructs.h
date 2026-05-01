@@ -2,22 +2,12 @@
 #define LUCUS_BINDLESSSTRUCTS_H
 
 #include <glm/glm.hpp>
-#include <cstdint>
-
-// All structures use std430 layout for GLSL compatibility
-// Note: vec3 must be padded to vec4 in std430
 
 namespace MaterialFlags {
     constexpr uint32_t NONE               = 0;
     constexpr uint32_t HAS_ALBEDO_TEXTURE = 1 << 0;
     constexpr uint32_t HAS_NORMAL_MAP     = 1 << 1;
     constexpr uint32_t HAS_ROUGHNESS_MAP  = 1 << 2;
-    constexpr uint32_t TRANSPARENT        = 1 << 3;
-}
-
-namespace DrawFlags {
-    constexpr uint32_t NONE               = 0;
-    constexpr uint32_t APPLY_DANCE        = 1 << 0;
 }
 
 struct MaterialData {
@@ -30,7 +20,6 @@ struct MaterialData {
     uint32_t normalTextureIndex;    // 4 bytes
     uint32_t materialFlags;         // 4 bytes
     uint32_t _pad3;                 // 4 bytes padding
-    // Total: 80 bytes
 };
 
 struct TransformData {
@@ -43,8 +32,7 @@ struct DrawData {
     uint32_t materialIndex;         // 4 bytes
     uint32_t transformIndex;        // 4 bytes
     uint32_t vertexOffset;          // 4 bytes - offset into megaVertexBuffer
-    uint32_t flags;                 // 4 bytes padding
-    // Total: 16 bytes
+    uint32_t _pad0;                 // 4 bytes padding
 };
 
 #endif //LUCUS_BINDLESSSTRUCTS_H

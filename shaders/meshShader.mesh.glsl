@@ -1,0 +1,83 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+#include "include/global_set.glsl"
+#include "include/bindless_structs.glsl"
+#include "include/bindless_set.glsl"
+
+const uint MAX_VERTS = 64;
+const uint MAX_TRIS  = 126;
+
+layout(local_size_x = 32) in;
+layout(triangles, max_vertices = MAX_VERTS, max_primitives = MAX_TRIS) out;
+
+// ---- Descriptor bindings ----
+struct Vertex {
+    vec3 position;
+    float uvX;
+    vec3 normal;
+    float uvY;
+};
+
+struct Meshlet {
+    vec4 boundingSphere;
+
+    vec3 coneApex;
+    float coneCutoff;
+
+    vec3 coneAxis;
+    float _pad0;
+
+    uint vertexOffset;
+    uint triangleOffset;
+    uint vertexCount;
+    uint triangleCount;
+};
+
+layout(set = 1, binding = 0) readonly buffer VertexBuffer   { Vertex   vertices[];        };
+layout(set = 1, binding = 1) readonly buffer MeshletBuffer  { Meshlet  meshlets[];         };
+layout(set = 1, binding = 2) readonly buffer MeshletVerts   { uint     meshletVertices[];  };
+layout(set = 1, binding = 3) readonly buffer MeshletTris    { uint8_t  meshletTriangles[]; };
+
+// ---- Per-vertex outputs ----
+layout(location = 0) out vec3 outPos[];
+layout(location = 1) out vec3 outNormal[];
+layout(location = 2) out vec2 outUV[];
+layout(location = 3) perprimitiveEXT out uint outMatIndex[];
+layout(location = 4) out vec3 outColor[];
+
+void main()
+{
+    uint meshletIndex = gl_WorkGroupID.x;
+    Meshlet m = meshlets[meshletIndex];
+    DrawData draw = draws[pc.drawOffset];
+    mat4 model     = transformToMat4(transforms[draw.transformIndex]);
+    mat3 normalMat = transpose(inverse(mat3(model)));
+
+    uint hash = meshletIndex * 747796405u + 2891336453u;
+    vec3 color = vec3(
+        (hash & 0xFFu) / 255.0,
+        ((hash >> 8) & 0xFFu) / 255.0,
+        ((hash >> 16) & 0xFFu) / 255.0
+    );
+
+    SetMeshOutputsEXT(m.vertexCount, m.triangleCount);
+
+    // Loop Approach: theoretically the same as the branch approach
+    for (uint i = gl_LocalInvocationIndex; i < m.vertexCount; i += gl_WorkGroupSize.x) {
+        uint index = meshletVertices[m.vertexOffset + i];
+        Vertex v = vertices[index];
+        gl_MeshVerticesEXT[i].gl_Position = globals.proj * globals.view * model * vec4(v.position, 1.0);
+        outPos[i] = vec3(model * vec4(v.position, 1.0));
+        outNormal[i] = normalMat * v.normal;
+        outUV[i]     = vec2(v.uvX, v.uvY);
+        outColor[i] = color;
+    }
+
+    for (uint i = gl_LocalInvocationIndex; i < m.triangleCount; i += gl_WorkGroupSize.x) {
+        uint base = m.triangleOffset + i * 3;
+        gl_PrimitiveTriangleIndicesEXT[i] = uvec3(meshletTriangles[base], meshletTriangles[base + 1], meshletTriangles[base + 2]);
+        outMatIndex[i] = draw.materialIndex;
+    }
+}

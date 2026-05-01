@@ -31,8 +31,14 @@ compileShader() {
     g)
       stage="geometry"
       ;;
-    c)
+    comp)
       stage="compute"
+      ;;
+    mesh)
+      stage="mesh"
+      ;;
+    task)
+      stage="task"
       ;;
     *)
       echo "Unrecognized shader stage descriptor: $stageDescriptor"
@@ -40,7 +46,7 @@ compileShader() {
       ;;
   esac
 
-  glslc -fshader-stage="$stage" "$shaderPath" -o "$shaderOut" --target-spv="$spvTarget" --target-env="$envTarget"
+  glslc -O -fshader-stage="$stage" "$shaderPath" -o "$shaderOut" --target-spv="$spvTarget" --target-env="$envTarget"
 }
 
 for shader in ${shaders}; do

@@ -242,6 +242,60 @@ namespace VulkanUtils {
 #undef PRINT_LIMIT
     }
 
+    void printMeshShaderLimits(const VkPhysicalDeviceMeshShaderPropertiesEXT& meshShaderProperties) {
+#define PRINT_PROPERTY_CASTED(property, type) LUCUS_DEBUG("| {0}{1:>{2}} |", #property, (type)meshShaderProperties.property, 51-sizeof(#property));
+#define PRINT_PROPERTY(property) PRINT_PROPERTY_CASTED(property, typeof(meshShaderProperties.property))
+#define PRINT_PROPERTY3(property) \
+LUCUS_DEBUG( \
+    "| {0}{1:>{2}} |", \
+    #property, \
+    fmt::format( \
+        "{} {} {}", \
+        meshShaderProperties.property[0], \
+        meshShaderProperties.property[1], \
+        meshShaderProperties.property[2] \
+    ), \
+    51 - sizeof(#property) \
+);
+
+        LUCUS_DEBUG("/----------------------------------------------------\\");
+        LUCUS_DEBUG("| Mesh Shader Properties                             |");
+        LUCUS_DEBUG("|----------------------------------------------------|");
+        PRINT_PROPERTY(maxTaskWorkGroupTotalCount)
+        PRINT_PROPERTY3(maxTaskWorkGroupCount)
+        PRINT_PROPERTY(maxTaskWorkGroupInvocations)
+        PRINT_PROPERTY3(maxTaskWorkGroupSize)
+        PRINT_PROPERTY(maxTaskPayloadSize)
+        PRINT_PROPERTY(maxTaskSharedMemorySize)
+        PRINT_PROPERTY(maxTaskPayloadAndSharedMemorySize)
+        PRINT_PROPERTY(maxMeshWorkGroupTotalCount)
+        PRINT_PROPERTY3(maxMeshWorkGroupCount)
+        PRINT_PROPERTY(maxMeshWorkGroupInvocations)
+        PRINT_PROPERTY3(maxMeshWorkGroupSize)
+        PRINT_PROPERTY(maxMeshSharedMemorySize)
+        PRINT_PROPERTY(maxMeshPayloadAndSharedMemorySize)
+        PRINT_PROPERTY(maxMeshOutputMemorySize)
+        PRINT_PROPERTY(maxMeshPayloadAndOutputMemorySize)
+        PRINT_PROPERTY(maxMeshOutputComponents)
+        PRINT_PROPERTY(maxMeshOutputVertices)
+        PRINT_PROPERTY(maxMeshOutputPrimitives)
+        PRINT_PROPERTY(maxMeshOutputLayers)
+        PRINT_PROPERTY(maxMeshMultiviewViewCount)
+        PRINT_PROPERTY(meshOutputPerVertexGranularity)
+        PRINT_PROPERTY(meshOutputPerPrimitiveGranularity)
+        PRINT_PROPERTY(maxPreferredTaskWorkGroupInvocations)
+        PRINT_PROPERTY(maxPreferredMeshWorkGroupInvocations)
+        PRINT_PROPERTY_CASTED(prefersLocalInvocationVertexOutput, bool)
+        PRINT_PROPERTY_CASTED(prefersLocalInvocationPrimitiveOutput, bool)
+        PRINT_PROPERTY_CASTED(prefersCompactVertexOutput, bool)
+        PRINT_PROPERTY_CASTED(prefersCompactPrimitiveOutput, bool)
+        LUCUS_DEBUG("\\----------------------------------------------------/");
+
+#undef PRINT_PROPERTY3
+#undef PRINT_PROPERTY
+#undef PRINT_PROPERTY_CASTED
+    }
+
     void submitSingleTimeCommands(VkDevice device, VkCommandPool commandPool, VkQueue graphicsQueue, std::function<void(VkCommandBuffer cmd)>&& function) {
         VkCommandBufferAllocateInfo allocInfo{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,

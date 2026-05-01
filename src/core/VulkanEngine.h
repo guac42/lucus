@@ -1,30 +1,24 @@
 #ifndef LUCUS_VULKANENGINE_H
 #define LUCUS_VULKANENGINE_H
 
-#include <functional>
-#include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
 #include <GLFW/glfw3.h>
 
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include <glm/glm.hpp>
 
-#include "../camera/ArcBallCamera.h"
 #include "../camera/PerspectiveCamera.hpp"
 #include "../rendering/Mesh.h"
 #include "../rendering/descriptors/DescriptorAllocator.h"
 #include "../rendering/descriptors/MeshRegistry.h"
 #include "../rendering/descriptors/MaterialRegistry.h"
-#include "../rendering/descriptors/BindlessStructs.h"
 #include "../rendering/descriptors/TextureRegistry.h"
 #include "../rendering/VulkanBuffer.h"
 #include "../rendering/VulkanImage.h"
 #include "../rendering/FontRenderer.h"
-#include "../rendering/DrawList.h"
 #include "../utils/AveragedValue.h"
 
 constexpr uint32_t WIDTH = 800;
@@ -32,10 +26,8 @@ constexpr uint32_t HEIGHT = 600;
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-constexpr uint32_t MODEL_INSTANCES = 1000;
-const std::string MODEL_PATH = "assets/models/torus.obj";
-
-constexpr uint32_t OIT_NODE_COUNT = 20;
+constexpr uint32_t MODEL_INSTANCES = 500;
+const std::string MODEL_PATH = "assets/models/stanford_bunny.glb";
 
 struct alignas(64) GlobalBufferObject {
     alignas(16) glm::mat4 screenProj;
@@ -49,22 +41,6 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::vec3 lightColor;
 };
 
-struct alignas(64) ComputeBufferObject {
-    alignas(16) float time;
-    uint32_t drawCount;
-};
-
-struct OitNode {
-    glm::vec4 color;
-    float depth{};
-    uint32_t next{};
-};
-
-struct OitBufferObject {
-    uint32_t oitNodeCount{};
-    uint32_t oitMaxNodeCount{};
-};
-
 
 class VulkanEngine {
 public:
@@ -74,7 +50,7 @@ public:
 
 private:
     struct QueueFamilyIndices {
-        std::optional<uint32_t> graphicsAndComputeFamily;
+        std::optional<uint32_t> graphicsFamily;
         std::optional<uint32_t> presentFamily;
 
         [[nodiscard]] bool isComplete() const;
@@ -94,15 +70,15 @@ private:
 
         VkCommandBuffer commandBuffer;
 
-        AllocatedBuffer computeBuffer;
         AllocatedBuffer globalBuffer;
+        AllocatedBuffer vertexBuffer;
+        AllocatedBuffer meshletBuffer;
+        AllocatedBuffer meshletVertexBuffer;
+        AllocatedBuffer meshletTriangleBuffer;
 
-        VkDescriptorSet computeDescriptorSet;
         VkDescriptorSet globalDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
-        VkDescriptorSet lightingDescriptorSet;
-        VkDescriptorSet depthDescriptorSet;
-        VkDescriptorSet colorDescriptorSet;
+        VkDescriptorSet meshDescriptorSet;
 
         DescriptorAllocator descriptorAllocator;
 
@@ -112,10 +88,6 @@ private:
         // Bindless storage buffers (per-frame, double-buffered)
         AllocatedBuffer transformDataBuffer;
         AllocatedBuffer drawDataBuffer;
-
-        // Draw groups produced by DrawList::populate each frame
-        std::vector<DrawGroup> opaqueDrawGroups;
-        std::vector<DrawGroup> transparentDrawGroups;
     };
 
     struct EngineStats {
@@ -126,13 +98,6 @@ private:
         // These aren't averaged because they're fairly constant
         uint32_t triangleCount;
         uint32_t drawCallCount;
-    };
-
-    enum class RenderingSystem {
-        Normal = 0,
-        Deferred,
-        Oit,
-        Last
     };
 
     void initWindow();
@@ -157,8 +122,6 @@ private:
 
     void createDepthResources();
 
-    void createDeferredResources();
-
     void createDescriptorSetLayout();
 
     void createPipelines();
@@ -172,8 +135,6 @@ private:
     void createTextureSampler();
 
     void createUniformBuffers();
-
-    void createOITResources();
 
     void populateUniformBuffers();
 
@@ -223,14 +184,7 @@ private:
 
     void recordCommandBuffer(uint32_t imageIndex);
 
-    void recordNormalDraw(uint32_t imageIndex);
-
-    void recordDeferredDraw(uint32_t imageIndex);
-
-    void issueDrawGroups(VkCommandBuffer cmd, VkPipelineLayout layout,
-                         const std::vector<DrawGroup>& groups);
-
-    void recordOITDraw(uint32_t imageIndex);
+    void recordDraw(uint32_t imageIndex);
 
     void recordUIDraw(uint32_t imageIndex);
 
@@ -289,10 +243,14 @@ private:
     VkDebugUtilsMessengerEXT debugMessenger;
     VkSurfaceKHR surface;
 
+    // Extension function pointers (crying emoji)
+    PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT{ VK_NULL_HANDLE };
+
     VmaAllocator allocator;
 
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkPhysicalDeviceProperties physicalDeviceProperties;
+    VkPhysicalDeviceProperties2 physicalDeviceProperties2;
+    VkPhysicalDeviceMeshShaderPropertiesEXT meshShaderProperties;
     VkDevice device;
 
     VkQueue graphicsQueue;
@@ -300,45 +258,20 @@ private:
 
     AllocatedImage depthImage;
 
-    AllocatedImage deferredPos;
-    AllocatedImage deferredNorm;
-    AllocatedImage deferredAlbedo;
-
-    uint32_t oitMaxNodeCount;
-    AllocatedBuffer oitBuffer;
-    AllocatedBuffer oitNodeBuffer;
-    AllocatedImage oitHeadImage;
-    AllocatedImage oitOpaqueImage;
-
     VkSwapchainKHR swapChain;
     std::vector<VkImage> swapChainImages;
     std::vector<VkImageView> swapChainImageViews;
     VkFormat swapChainImageFormat;
     VkExtent2D swapChainExtent;
 
-    VkDescriptorSetLayout computeDescriptorSetLayout;
     VkDescriptorSetLayout globalDescriptorSetLayout;
-    VkDescriptorSetLayout lightingDescriptorSetLayout;
-    VkDescriptorSetLayout depthDescriptorSetLayout;
-    VkDescriptorSetLayout colorDescriptorSetLayout;
-
-    VkPipelineLayout computePipelineLayout;
-    VkPipeline computePipeline;
+    VkDescriptorSetLayout meshDescriptorSetLayout;
 
     VkPipelineLayout forwardPipelineLayout;
     VkPipeline forwardPipeline;
 
-    VkPipelineLayout geometryPipelineLayout;
-    VkPipeline geometryPipeline;
-
-    VkPipelineLayout lightingPipelineLayout;
-    VkPipeline lightingPipeline;
-
-    VkPipelineLayout depthPipelineLayout;
-    VkPipeline depthPipeline;
-
-    VkPipelineLayout colorPipelineLayout;
-    VkPipeline colorPipeline;
+    VkPipelineLayout meshPipelineLayout;
+    VkPipeline meshPipeline;
 
     VkCommandPool commandPool;
     std::vector<VkCommandBuffer> commandBuffers;
@@ -362,9 +295,6 @@ private:
 
     // Material registry — owns material GPU buffer and transparency metadata
     MaterialRegistry materialRegistry;
-
-    // Scene draw list — holds all draw commands, sorted per-frame
-    DrawList drawList;
 
     // Plane textures
     AllocatedImage textureAlbedo;
@@ -403,11 +333,6 @@ private:
     int mouseButtons[NUM_MOUSE_BUTTONS] = {0};
 
     glm::vec2 mousePosition;
-
-    //***************************************************************************
-    // Game State Members
-    RenderingSystem renderingSystem;
-    bool dancing = true;
 };
 
 

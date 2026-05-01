@@ -36,8 +36,6 @@ set(SOURCE_FILES main.cpp
         src/rendering/descriptors/TextureRegistry.h
         src/rendering/descriptors/DescriptorWriter.cpp
         src/rendering/descriptors/DescriptorWriter.h
-        src/rendering/DrawList.cpp
-        src/rendering/DrawList.h
         src/utils/AveragedValue.h
         src/utils/Logger.cpp
         src/utils/Logger.h)
@@ -66,4 +64,6 @@ target_link_libraries(${PROJECT_NAME}
             spdlog
             freetype
             GPUOpen::VulkanMemoryAllocator
+            meshoptimizer
+            fastgltf::fastgltf
 )

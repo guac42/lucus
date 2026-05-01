@@ -4,10 +4,6 @@
 #define HAS_ALBEDO_TEXTURE  (1u << 0)
 #define HAS_NORMAL_MAP      (1u << 1)
 #define HAS_ROUGHNESS_MAP   (1u << 2)
-#define TRANSPARENT         (1u << 3)
-
-// Draw flags
-#define APPLY_DANCE (1u << 0)
 
 struct MaterialData {
     vec4  albedoTint;
@@ -29,5 +25,5 @@ struct DrawData {
     uint materialIndex;
     uint transformIndex;
     uint vertexOffset;          // reserved for megabuffer vertex fetch
-    uint flags;                 // Draw flags ^^
+    uint _pad0;                 // Draw flags ^^
 };

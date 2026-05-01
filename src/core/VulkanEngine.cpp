@@ -38,6 +38,7 @@ const std::vector validationLayers = {
 // Required device extensions
 const std::vector deviceExtensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+    VK_EXT_MESH_SHADER_EXTENSION_NAME
 #ifdef __APPLE__
     "VK_KHR_portability_subset"
 #endif
@@ -51,13 +52,6 @@ constexpr bool enableValidationLayers = true;
 
 
 constexpr double NS_TO_MS = 1.0 / 1000000.0;
-
-inline const char* SYSTEM_MAP[4] = {
-    "Normal",
-    "Deferred",
-    "Oit",
-    "Last"
-};
 
 static float randFloat(const float low, const float high) {
     return low + static_cast<float>(rand()) / (RAND_MAX / (high - low));
@@ -113,7 +107,8 @@ VulkanEngine::VulkanEngine(const int width, const int height)
       debugMessenger(nullptr),
       surface(nullptr),
       allocator(nullptr),
-      physicalDeviceProperties(),
+      physicalDeviceProperties2(),
+      meshShaderProperties(),
       device(nullptr),
       graphicsQueue(nullptr),
       presentQueue(nullptr),
@@ -123,17 +118,14 @@ VulkanEngine::VulkanEngine(const int width, const int height)
       globalDescriptorSetLayout(nullptr),
       forwardPipelineLayout(nullptr),
       forwardPipeline(nullptr),
-      geometryPipelineLayout(nullptr),
-      geometryPipeline(nullptr),
-      commandPool(nullptr), queryPool(nullptr),
+      commandPool(nullptr),
+      queryPool(nullptr),
       frames(),
-      planeMeshIndex(0),
-      modelMeshIndex(0),
       linearSampler(nullptr),
+      nearestSampler(nullptr),
       descriptorPool(nullptr),
       stats(),
-      camera(nullptr),
-      renderingSystem() {
+      camera(nullptr) {
     for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         frames[i].frameIndex = i;
     }
@@ -148,7 +140,7 @@ void VulkanEngine::run() {
 }
 
 bool VulkanEngine::QueueFamilyIndices::isComplete() const {
-    return graphicsAndComputeFamily.has_value() && presentFamily.has_value();
+    return graphicsFamily.has_value() && presentFamily.has_value();
 }
 
 void VulkanEngine::initWindow() {
@@ -188,7 +180,6 @@ void VulkanEngine::initVulkan() {
     createSwapChain();
     createImageViews();
     createDepthResources();
-    createDeferredResources();
     createDescriptorSetLayout();
     createPipelines();
     onFramebufferResize();
@@ -198,45 +189,35 @@ void VulkanEngine::initVulkan() {
     createTextureSampler();
 
     // Initialize megabuffer system
-    // primaryMesh = Mesh::loadObj(MODEL_PATH);
-    primaryMesh = Mesh::trefoil();
+    primaryMesh = Mesh::loadGltf(MODEL_PATH);
+    // primaryMesh = Mesh::trefoil();
     const Mesh planeMesh = Mesh::plane();
 
     // Calculate total buffer sizes needed
     const uint32_t totalVertexCount = primaryMesh.getVertices().size() + planeMesh.getVertices().size();
     const uint32_t totalIndexCount = primaryMesh.getIndices().size() + planeMesh.getIndices().size();
     const VkDeviceSize vertexBufferSize = totalVertexCount * sizeof(Mesh::Vertex) * 2; // 2x for headroom
-    const VkDeviceSize indexBufferSize = totalIndexCount * sizeof(uint32_t) * 2; // uint32, not uint16
+    const VkDeviceSize indexBufferSize = totalIndexCount * sizeof(uint32_t) * 2;
 
     meshRegistry.init(device, allocator, vertexBufferSize, indexBufferSize);
 
     // Upload mesh data to mega buffers
-    // Convert uint16 indices to uint32
-    std::vector<uint32_t> modelIndices32(primaryMesh.getIndices().size());
-    for (size_t i = 0; i < primaryMesh.getIndices().size(); i++) {
-        modelIndices32[i] = static_cast<uint32_t>(primaryMesh.getIndices()[i]);
-    }
-
-    std::vector<uint32_t> planeIndices32(planeMesh.getIndices().size());
-    for (size_t i = 0; i < planeMesh.getIndices().size(); i++) {
-        planeIndices32[i] = static_cast<uint32_t>(planeMesh.getIndices()[i]);
-    }
 
     // Allocate mesh regions
     modelMeshIndex = meshRegistry.allocateMesh(
         primaryMesh.getVertices().data(),
         primaryMesh.getVertices().size(),
         sizeof(Mesh::Vertex),
-        modelIndices32.data(),
-        modelIndices32.size()
+        primaryMesh.getIndices().data(),
+        primaryMesh.getIndices().size()
     );
 
     planeMeshIndex = meshRegistry.allocateMesh(
         planeMesh.getVertices().data(),
         planeMesh.getVertices().size(),
         sizeof(Mesh::Vertex),
-        planeIndices32.data(),
-        planeIndices32.size()
+        planeMesh.getIndices().data(),
+        planeMesh.getIndices().size()
     );
 
     // Upload mesh data to GPU via VulkanBuffer
@@ -248,10 +229,10 @@ void VulkanEngine::initVulkan() {
                                      static_cast<const void*>(primaryMesh.getVertices().data()), vertexSize);
 
         // Upload model indices (offset 0)
-        VkDeviceSize indexSize = modelIndices32.size() * sizeof(uint32_t);
+        VkDeviceSize indexSize = primaryMesh.getIndices().size() * sizeof(uint32_t);
         VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue,
                                      meshRegistry.getMegaIndexBuffer(), VkDeviceSize{0},
-                                     static_cast<const void*>(modelIndices32.data()), indexSize);
+                                     static_cast<const void*>(primaryMesh.getIndices().data()), indexSize);
 
         // Upload plane vertices (at vertexOffset in the mega-buffer)
         vertexSize = planeMesh.getVertices().size() * sizeof(Mesh::Vertex);
@@ -261,11 +242,11 @@ void VulkanEngine::initVulkan() {
                                      static_cast<const void*>(planeMesh.getVertices().data()), vertexSize);
 
         // Upload plane indices (at indexOffset in the mega-buffer)
-        indexSize = planeIndices32.size() * sizeof(uint32_t);
+        indexSize = planeMesh.getIndices().size() * sizeof(uint32_t);
         VkDeviceSize indexOffset = meshRegistry.getMesh(planeMeshIndex).firstIndex * sizeof(uint32_t);
         VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue,
                                      meshRegistry.getMegaIndexBuffer(), indexOffset,
-                                     static_cast<const void*>(planeIndices32.data()), indexSize);
+                                     static_cast<const void*>(planeMesh.getIndices().data()), indexSize);
     }
 
     fontRenderer.init({
@@ -281,9 +262,7 @@ void VulkanEngine::initVulkan() {
         .fontPath = "assets/fonts/Gudea-Regular.ttf",
     });
     materialRegistry.init(allocator);
-    drawList.init(&materialRegistry);
     createUniformBuffers();
-    createOITResources();
     populateUniformBuffers();
     createDescriptorPool();
     initBindlessDescriptors();
@@ -443,19 +422,27 @@ void VulkanEngine::pickPhysicalDevice() {
         throw std::runtime_error("failed to find a suitable GPU!");
     }
 
-    vkGetPhysicalDeviceProperties(physicalDevice, &physicalDeviceProperties);
+    meshShaderProperties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT
+    };
+    physicalDeviceProperties2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &meshShaderProperties
+    };
+    vkGetPhysicalDeviceProperties2(physicalDevice, &physicalDeviceProperties2);
 
     // Print selected device info
-    VulkanUtils::printSelectedDevice(physicalDeviceProperties);
+    VulkanUtils::printSelectedDevice(physicalDeviceProperties2.properties);
     // Print a complete list of limits for the selected device
-    VulkanUtils::printDeviceLimits(physicalDeviceProperties);
+    VulkanUtils::printDeviceLimits(physicalDeviceProperties2.properties);
+    VulkanUtils::printMeshShaderLimits(meshShaderProperties);
 }
 
 void VulkanEngine::createLogicalDevice() {
     QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
 
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
-    std::set uniqueQueueFamilies = {indices.graphicsAndComputeFamily.value(), indices.presentFamily.value()};
+    std::set uniqueQueueFamilies = {indices.graphicsFamily.value(), indices.presentFamily.value()};
 
     float queuePriority = 1.0f;
     for (uint32_t queueFamily : uniqueQueueFamilies) {
@@ -467,9 +454,16 @@ void VulkanEngine::createLogicalDevice() {
         queueCreateInfos.push_back(queueCreateInfo);
     }
 
+    VkPhysicalDeviceMeshShaderFeaturesEXT meshShaderFeatures{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
+        .pNext = nullptr,
+        .taskShader = VK_TRUE,
+        .meshShader = VK_TRUE
+    };
+
     VkPhysicalDeviceVulkan13Features deviceFeatures13{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-        .pNext = nullptr,
+        .pNext = &meshShaderFeatures,
         .synchronization2 = VK_TRUE,
         .dynamicRendering = VK_TRUE,
     };
@@ -477,6 +471,7 @@ void VulkanEngine::createLogicalDevice() {
     VkPhysicalDeviceVulkan12Features deviceFeatures12{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         .pNext = &deviceFeatures13,
+        .storageBuffer8BitAccess = VK_TRUE,
         .shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
         .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
         .descriptorBindingPartiallyBound = VK_TRUE,
@@ -487,7 +482,6 @@ void VulkanEngine::createLogicalDevice() {
 
     VkPhysicalDeviceFeatures deviceFeatures{
         .samplerAnisotropy = VK_TRUE,
-        .fragmentStoresAndAtomics = VK_TRUE,
     };
 
     VkPhysicalDeviceFeatures2 deviceFeatures2{
@@ -521,7 +515,9 @@ void VulkanEngine::createLogicalDevice() {
         throw std::runtime_error("failed to create logical device!");
     }
 
-    vkGetDeviceQueue(device, indices.graphicsAndComputeFamily.value(), 0, &graphicsQueue);
+    vkCmdDrawMeshTasksEXT = reinterpret_cast<PFN_vkCmdDrawMeshTasksEXT>(vkGetDeviceProcAddr(device, "vkCmdDrawMeshTasksEXT"));
+
+    vkGetDeviceQueue(device, indices.graphicsFamily.value(), 0, &graphicsQueue);
     vkGetDeviceQueue(device, indices.presentFamily.value(), 0, &presentQueue);
 }
 
@@ -560,9 +556,9 @@ void VulkanEngine::createSwapChain() {
     createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
     QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
-    uint32_t queueFamilyIndices[] = {indices.graphicsAndComputeFamily.value(), indices.presentFamily.value()};
+    uint32_t queueFamilyIndices[] = {indices.graphicsFamily.value(), indices.presentFamily.value()};
 
-    if (indices.graphicsAndComputeFamily != indices.presentFamily) {
+    if (indices.graphicsFamily != indices.presentFamily) {
         createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
         createInfo.queueFamilyIndexCount = 2;
         createInfo.pQueueFamilyIndices = queueFamilyIndices;
@@ -610,76 +606,8 @@ void VulkanEngine::createDepthResources() {
     VulkanImage::attachView(device, depthImage, VK_IMAGE_ASPECT_DEPTH_BIT);
 }
 
-void VulkanEngine::createDeferredResources() {
-    // Currently:
-    // Position, Normal, Albedo
-    // Need:
-    // Position, Normal, UV, Material data
-
-    // The material index image would use VK_FORMAT_R32_UINT,
-    // which, as far as I can tell, cannot be used as a color attachment.
-    // This means it would need a descriptor to be written and read.
-
-    // Plan 1:
-    // Depth
-    // Position + UV.x, Normal + UV.y, Material index
-
-    // TODO: Compare benchmarks
-    // Plan 2:
-    // Depth
-    // Normal.xy + UV.xy, Material index + Normal.z sign
-
-    deferredPos = VulkanImage::createGpuImage(allocator, swapChainExtent.width, swapChainExtent.height,
-                                              VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_TILING_OPTIMAL,
-                                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-    deferredNorm = VulkanImage::createGpuImage(allocator, swapChainExtent.width, swapChainExtent.height,
-                                               VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_TILING_OPTIMAL,
-                                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-    deferredAlbedo = VulkanImage::createGpuImage(allocator, swapChainExtent.width, swapChainExtent.height,
-                                                 VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL,
-                                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-
-    VulkanImage::attachView(device, deferredPos, VK_IMAGE_ASPECT_COLOR_BIT);
-    VulkanImage::attachView(device, deferredNorm, VK_IMAGE_ASPECT_COLOR_BIT);
-    VulkanImage::attachView(device, deferredAlbedo, VK_IMAGE_ASPECT_COLOR_BIT);
-}
-
 void VulkanEngine::createDescriptorSetLayout() {
     LUCUS_DEBUG("Creating descriptor set layouts");
-
-    std::array<VkDescriptorSetLayoutBinding, 3> computeUboLayoutBindings{
-        {
-            {
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            {
-                .binding         = 1,
-                .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
-            },
-            {
-                .binding         = 2,
-                .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
-            }
-        }
-    };
-
-    VkDescriptorSetLayoutCreateInfo computeLayoutBinding{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = static_cast<uint32_t>(computeUboLayoutBindings.size()),
-        .pBindings = computeUboLayoutBindings.data()
-    };
-
-    if (vkCreateDescriptorSetLayout(device, &computeLayoutBinding, nullptr, &computeDescriptorSetLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create descriptor set layout!");
-    }
 
     VkDescriptorSetLayoutBinding globalUboLayoutBinding{
         .binding = 0,
@@ -699,117 +627,44 @@ void VulkanEngine::createDescriptorSetLayout() {
         throw std::runtime_error("failed to create descriptor set layout!");
     }
 
-    std::array<VkDescriptorSetLayoutBinding, 4> lightingLayoutBindings{
-        {
-            { // position
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // normal
-                .binding = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // albedo
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // depth
-                .binding = 3,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
+    std::array<VkDescriptorSetLayoutBinding, 4> meshLayoutBindings{{
+        { // Vertices
+            .binding = 0,
+           .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+           .descriptorCount = 1,
+           .stageFlags = VK_SHADER_STAGE_MESH_BIT_EXT,
+           .pImmutableSamplers = nullptr
+        },
+        { // Meshlets
+            .binding = 1,
+           .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+           .descriptorCount = 1,
+           .stageFlags = VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT,
+           .pImmutableSamplers = nullptr
+        },
+        { // MeshletVertices
+            .binding = 2,
+           .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+           .descriptorCount = 1,
+           .stageFlags = VK_SHADER_STAGE_MESH_BIT_EXT,
+           .pImmutableSamplers = nullptr
+        },
+        { // MeshletTriangles
+            .binding = 3,
+           .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+           .descriptorCount = 1,
+           .stageFlags = VK_SHADER_STAGE_MESH_BIT_EXT,
+           .pImmutableSamplers = nullptr
         }
-    };
+    }};
 
-    VkDescriptorSetLayoutCreateInfo lightingLayoutBinding{
+    VkDescriptorSetLayoutCreateInfo meshLayoutCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = static_cast<uint32_t>(lightingLayoutBindings.size()),
-        .pBindings = lightingLayoutBindings.data()
+        .bindingCount = static_cast<uint32_t>(meshLayoutBindings.size()),
+        .pBindings = meshLayoutBindings.data()
     };
 
-    if (vkCreateDescriptorSetLayout(device, &lightingLayoutBinding, nullptr, &lightingDescriptorSetLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create descriptor set layout!");
-    }
-
-    std::array<VkDescriptorSetLayoutBinding, 3> depthLayoutBindings{
-        {
-            { // atomic sbo
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // head index image
-                .binding = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // linked list node buffer
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-        }
-    };
-
-    VkDescriptorSetLayoutCreateInfo depthLayoutBinding{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = static_cast<uint32_t>(depthLayoutBindings.size()),
-        .pBindings = depthLayoutBindings.data()
-    };
-
-    if (vkCreateDescriptorSetLayout(device, &depthLayoutBinding, nullptr, &depthDescriptorSetLayout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create descriptor set layout!");
-    }
-
-    std::array<VkDescriptorSetLayoutBinding, 3> colorLayoutBindings{
-        {
-            { // head index image
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // linked list node buffer
-                .binding = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr // Optional
-            },
-            { // framebuffer color
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-            }
-        }
-    };
-
-    VkDescriptorSetLayoutCreateInfo colorLayoutBinding{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = static_cast<uint32_t>(colorLayoutBindings.size()),
-        .pBindings = colorLayoutBindings.data()
-    };
-
-    if (vkCreateDescriptorSetLayout(device, &colorLayoutBinding, nullptr, &colorDescriptorSetLayout) != VK_SUCCESS) {
+    if (vkCreateDescriptorSetLayout(device, &meshLayoutCI, nullptr, &meshDescriptorSetLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create descriptor set layout!");
     }
 
@@ -830,27 +685,24 @@ void VulkanEngine::createPipelines() {
                                       .addVertexBindingDescription(Mesh::Vertex::getBindingDescription())
                                       .addVertexAttributeDescription(attributeDescriptions[0])
                                       .addVertexAttributeDescription(attributeDescriptions[1])
-                                      .addVertexAttributeDescription(attributeDescriptions[2])
                                       .enableDepthTest(true)
                                       .addColorAttachment(swapChainImageFormat)
                                       .setDepthAttachment(depthFormat);
 
-    // Bindless world-geometry pipelines — set 0 = global bindless layout,
-    // one push constant (uint32 drawIndex) covering both stages.
-    ShaderModule bindlessVertModule = ShaderModule::fromFile("shaders/bindless.v.spv", device);
-
-    const VkPushConstantRange drawIndexPush{
-        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-        .offset = 0,
-        .size = sizeof(uint32_t),
-    };
 
     // Phong forward pipeline
     {
+        ShaderModule vertModule = ShaderModule::fromFile("shaders/bindless.v.spv", device);
         ShaderModule fragModule = ShaderModule::fromFile("shaders/forward.f.spv", device);
 
+        const VkPushConstantRange drawIndexPush{
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            .offset = 0,
+            .size = sizeof(uint32_t),
+        };
+
         auto builder = pipelineBuilder
-                       .addShaderStage(bindlessVertModule.getStageCreateInfo())
+                       .addShaderStage(vertModule.getStageCreateInfo())
                        .addShaderStage(fragModule.getStageCreateInfo())
                        .addDescriptorSetLayout(textureRegistry.getLayout())
                        .addPushConstantRange(drawIndexPush)
@@ -859,126 +711,42 @@ void VulkanEngine::createPipelines() {
         forwardPipeline = builder.pipeline;
         forwardPipelineLayout = builder.layout;
 
+        vertModule.destroy(device);
         fragModule.destroy(device);
     }
 
     pipelineBuilder.clear();
 
-    // Deferred geometry pipeline
+    // Phong mesh pipeline
     {
-        ShaderModule fragModule = ShaderModule::fromFile("shaders/deferred_geom.f.spv", device);
+        ShaderModule taskModule = ShaderModule::fromFile("shaders/meshShader.task.spv", device);
+        ShaderModule meshModule = ShaderModule::fromFile("shaders/meshShader.mesh.spv", device);
+        ShaderModule fragModule = ShaderModule::fromFile("shaders/meshShader.f.spv", device);
+
+        const VkPushConstantRange drawIndexPush{
+            .stageFlags = VK_SHADER_STAGE_MESH_BIT_EXT,
+            .offset = 0,
+            .size = sizeof(uint32_t),
+        };
 
         auto builder = pipelineBuilder
-            .addVertexBindingDescription(Mesh::Vertex::getBindingDescription())
-            .addVertexAttributeDescription(attributeDescriptions[0])
-            .addVertexAttributeDescription(attributeDescriptions[1])
-            .addVertexAttributeDescription(attributeDescriptions[2])
             .enableDepthTest(true)
-            .addColorAttachment(deferredPos.format)
-            .addColorAttachment(deferredNorm.format)
-            .addColorAttachment(deferredAlbedo.format)
+            .addColorAttachment(swapChainImageFormat)
             .setDepthAttachment(depthFormat)
-            .addShaderStage(bindlessVertModule.getStageCreateInfo())
+            .addShaderStage(taskModule.getStageCreateInfo())
+            .addShaderStage(meshModule.getStageCreateInfo())
             .addShaderStage(fragModule.getStageCreateInfo())
             .addDescriptorSetLayout(textureRegistry.getLayout())
+            .addDescriptorSetLayout(meshDescriptorSetLayout)
             .addPushConstantRange(drawIndexPush)
             .buildPipeline(device);
 
-        geometryPipeline = builder.pipeline;
-        geometryPipelineLayout = builder.layout;
+        meshPipeline = builder.pipeline;
+        meshPipelineLayout = builder.layout;
 
+        taskModule.destroy(device);
+        meshModule.destroy(device);
         fragModule.destroy(device);
-    }
-
-    pipelineBuilder.clear();
-
-    // OIT depth pipeline
-    {
-        ShaderModule fragModule = ShaderModule::fromFile("shaders/oit_depth.f.spv", device);
-
-        auto builder = pipelineBuilder
-            .addVertexBindingDescription(Mesh::Vertex::getBindingDescription())
-            .addVertexAttributeDescription(attributeDescriptions[0])
-            .addVertexAttributeDescription(attributeDescriptions[1])
-            .addVertexAttributeDescription(attributeDescriptions[2])
-            .enableDepthTest(false)
-            .setDepthAttachment(depthFormat)
-            .addShaderStage(bindlessVertModule.getStageCreateInfo())
-            .addShaderStage(fragModule.getStageCreateInfo())
-            .addDescriptorSetLayout(textureRegistry.getLayout())
-            .addDescriptorSetLayout(depthDescriptorSetLayout)
-            .addPushConstantRange(drawIndexPush)
-            .buildPipeline(device);
-
-        depthPipeline = builder.pipeline;
-        depthPipelineLayout = builder.layout;
-
-        fragModule.destroy(device);
-    }
-
-    bindlessVertModule.destroy(device);
-    pipelineBuilder.clear();
-
-    // Deferred lighting pipeline
-    {
-        ShaderModule vertModule = ShaderModule::fromFile("shaders/fullscreen_quad.v.spv", device);
-        ShaderModule fragModule = ShaderModule::fromFile("shaders/deferred_lighting.f.spv", device);
-
-        auto builder = pipelineBuilder
-            .setCullMode(VK_CULL_MODE_FRONT_BIT)
-            .disableDepthTest()
-            .addColorAttachment(swapChainImageFormat)
-            .addShaderStage(vertModule.getStageCreateInfo())
-            .addShaderStage(fragModule.getStageCreateInfo())
-            .addDescriptorSetLayout(globalDescriptorSetLayout)
-            .addDescriptorSetLayout(lightingDescriptorSetLayout)
-            .buildPipeline(device);
-
-        lightingPipeline = builder.pipeline;
-        lightingPipelineLayout = builder.layout;
-
-        vertModule.destroy(device);
-        fragModule.destroy(device);
-    }
-
-    pipelineBuilder.clear();
-
-    // OIT color pipeline
-    {
-        ShaderModule vertModule = ShaderModule::fromFile("shaders/fullscreen_quad.v.spv", device);
-        ShaderModule fragModule = ShaderModule::fromFile("shaders/oit_color.f.spv", device);
-
-        auto builder = pipelineBuilder
-            .setCullMode(VK_CULL_MODE_FRONT_BIT)
-            .disableDepthTest()
-            .addColorAttachment(swapChainImageFormat)
-            .addShaderStage(vertModule.getStageCreateInfo())
-            .addShaderStage(fragModule.getStageCreateInfo())
-            .addDescriptorSetLayout(colorDescriptorSetLayout)
-            .buildPipeline(device);
-
-        colorPipeline = builder.pipeline;
-        colorPipelineLayout = builder.layout;
-
-        vertModule.destroy(device);
-        fragModule.destroy(device);
-    }
-
-    pipelineBuilder.clear();
-
-    // Compute pipeline
-    {
-        ShaderModule computeModule = ShaderModule::fromFile("shaders/dance.c.spv", device);
-
-        auto builder = pipelineBuilder
-            .addShaderStage(computeModule.getStageCreateInfo())
-            .addDescriptorSetLayout(computeDescriptorSetLayout)
-            .buildComputePipeline(device);
-
-        computePipeline = builder.pipeline;
-        computePipelineLayout = builder.layout;
-
-        computeModule.destroy(device);
     }
 }
 
@@ -988,7 +756,7 @@ void VulkanEngine::createCommandPool() {
     VkCommandPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-        .queueFamilyIndex = queueFamilyIndices.graphicsAndComputeFamily.value()
+        .queueFamilyIndex = queueFamilyIndices.graphicsFamily.value()
     };
 
     if (vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool) != VK_SUCCESS) {
@@ -1034,7 +802,7 @@ void VulkanEngine::createTextureSampler() {
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
         .mipLodBias = 0.0f,
         .anisotropyEnable = VK_TRUE,
-        .maxAnisotropy = physicalDeviceProperties.limits.maxSamplerAnisotropy,
+        .maxAnisotropy = physicalDeviceProperties2.properties.limits.maxSamplerAnisotropy,
         .compareEnable = VK_FALSE,
         .compareOp = VK_COMPARE_OP_ALWAYS,
         .minLod = 0.0f,
@@ -1074,69 +842,32 @@ void VulkanEngine::createUniformBuffers() {
     VkDeviceSize globalBufferSize = sizeof(GlobalBufferObject);
 
     for (auto& frame : frames) {
-        frame.computeBuffer = VulkanBuffer::createMappedBuffer(allocator, sizeof(ComputeBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         frame.globalBuffer = VulkanBuffer::createMappedBuffer(
             allocator, globalBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+
+        VkDeviceSize vertexBufferSize = primaryMesh.getVertices().size() * sizeof(Mesh::Vertex);
+        frame.vertexBuffer = VulkanBuffer::createGpuBuffer(allocator, vertexBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
+
+        VkDeviceSize meshletBufferSize = primaryMesh.getMeshlets().size() * sizeof(Mesh::Meshlet);
+        frame.meshletBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
+
+        VkDeviceSize meshletVertexBufferSize = primaryMesh.getMeshletVertices().size() * sizeof(uint32_t);
+        frame.meshletVertexBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletVertexBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
+
+        VkDeviceSize meshletTriangleBufferSize = primaryMesh.getMeshletTriangles().size() * sizeof(uint8_t);
+        frame.meshletTriangleBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletTriangleBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
 
         // Create per-frame TransformData and DrawData storage buffers
         constexpr uint32_t MAX_DRAWS = MODEL_INSTANCES + 10;
 
         VkDeviceSize transformBufferSize = sizeof(TransformData) * MAX_DRAWS;
-        frame.transformDataBuffer = VulkanBuffer::createMappedBuffer(allocator, transformBufferSize,
-                                                                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        frame.transformDataBuffer = VulkanBuffer::createGpuBuffer(allocator, transformBufferSize,
+                                                                      VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
 
         VkDeviceSize drawBufferSize = sizeof(DrawData) * MAX_DRAWS;
-        frame.drawDataBuffer = VulkanBuffer::createMappedBuffer(allocator, drawBufferSize,
-                                                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        frame.drawDataBuffer = VulkanBuffer::createGpuBuffer(allocator, drawBufferSize,
+                                                                 VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
     }
-}
-
-void VulkanEngine::createOITResources() {
-    oitMaxNodeCount = OIT_NODE_COUNT * swapChainExtent.width * swapChainExtent.height;
-
-    // Create buffers and head image
-    oitBuffer = VulkanBuffer::createGpuBuffer(allocator, sizeof(OitBufferObject), VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    oitNodeBuffer = VulkanBuffer::createGpuBuffer(allocator, sizeof(OitNode) * oitMaxNodeCount, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    oitHeadImage = VulkanImage::createGpuImage(allocator, swapChainExtent.width, swapChainExtent.height, VK_FORMAT_R32_UINT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
-    oitOpaqueImage = VulkanImage::createGpuImage(allocator, swapChainExtent.width, swapChainExtent.height, swapChainImageFormat, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-
-    VulkanImage::attachView(device, oitHeadImage, VK_IMAGE_ASPECT_COLOR_BIT);
-    VulkanImage::attachView(device, oitOpaqueImage, VK_IMAGE_ASPECT_COLOR_BIT);
-
-    // Upload max node count
-    OitBufferObject oitBufferObject{
-        .oitNodeCount = 0,
-        .oitMaxNodeCount = oitMaxNodeCount,
-    };
-    VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, oitBuffer.buffer, &oitBufferObject, sizeof(oitBufferObject));
-
-    // Transition head image layout from UNDEFINED to GENERAL
-    VulkanUtils::submitSingleTimeCommands(device, commandPool, graphicsQueue, [&](VkCommandBuffer commandBuffer) {
-        VkImageMemoryBarrier2 barrier{
-            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .pNext               = nullptr,
-            .srcStageMask        = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-            .srcAccessMask       = VK_ACCESS_2_NONE,
-            .dstStageMask        = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-            .dstAccessMask       = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            .oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout           = VK_IMAGE_LAYOUT_GENERAL,
-            .image               = oitHeadImage.image,
-            .subresourceRange    = {
-                .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel   = 0,
-                .levelCount     = 1,
-                .baseArrayLayer = 0,
-                .layerCount     = 1,
-            },
-        };
-        VkDependencyInfo depInfo{
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .imageMemoryBarrierCount = 1,
-            .pImageMemoryBarriers = &barrier,
-        };
-        vkCmdPipelineBarrier2(commandBuffer, &depInfo);
-    });
 }
 
 void VulkanEngine::populateUniformBuffers() {
@@ -1147,7 +878,7 @@ void VulkanEngine::populateUniformBuffers() {
     const glm::vec3 redDiffuse   = glm::vec3(1.0f, 0.149f, 0.149f);
     const glm::vec3 redSpecular  = glm::vec3(1.0f, 1.0f, 1.0f);
 
-    // Material 0: Textured plane (texture indices patched later in initBindlessDescriptors)
+    // Material 0: Textured plane
     materialRegistry.registerMaterial(MaterialData{
         .albedoTint          = glm::vec4(1.0f),
         .phongDiffuse        = glm::vec4(0.0f),
@@ -1158,7 +889,7 @@ void VulkanEngine::populateUniformBuffers() {
         .materialFlags       = MaterialFlags::HAS_ALBEDO_TEXTURE | MaterialFlags::HAS_NORMAL_MAP,
     });
 
-    // Material 1: Blue phong (opaque)
+    // Material 1: Blue phong
     materialRegistry.registerMaterial(MaterialData{
         .albedoTint          = glm::vec4(0.0f),
         .phongDiffuse        = glm::vec4(blueDiffuse, 1.0f),
@@ -1169,42 +900,79 @@ void VulkanEngine::populateUniformBuffers() {
         .materialFlags       = MaterialFlags::NONE,
     });
 
-    // Material 2: Red phong (transparent — goes through OIT depth pass)
+    // Material 2: Red phong
     materialRegistry.registerMaterial(MaterialData{
         .albedoTint          = glm::vec4(0.0f),
-        .phongDiffuse        = glm::vec4(redDiffuse, 0.8f),
-        .phongSpecular       = glm::vec4(redSpecular, 0.0f),
+        .phongDiffuse        = glm::vec4(redDiffuse, 1.0f),
+        .phongSpecular       = glm::vec4(redSpecular, 1.0f),
         .shininess           = 32.0f,
         .albedoTextureIndex  = UINT32_MAX,
         .normalTextureIndex  = UINT32_MAX,
-        .materialFlags       = MaterialFlags::TRANSPARENT,
+        .materialFlags       = MaterialFlags::NONE,
     });
 
     // Build scene draw commands
     constexpr float HALF_SPAN = 10.f;
 
-    // Draw 0: textured plane (opaque)
+    std::vector<TransformData> transforms;
+    std::vector<DrawData> draws;
+
+    auto packTransform = [](const glm::mat4& m) -> TransformData {
+        TransformData td;
+        td.transform[0] = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]); // row 0
+        td.transform[1] = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]); // row 1
+        td.transform[2] = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]); // row 2
+        return td;
+    };
+
+    // Draw 0: textured plane
+    const auto& planeAlloc = meshRegistry.getMesh(planeMeshIndex);
     const glm::mat4 planeMat = glm::scale(
         glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)),
         glm::vec3(5.0f));
-    drawList.addCommand({ planeMeshIndex, 0, planeMat });
+    transforms.push_back(packTransform(planeMat));
+    draws.push_back({0, 0, planeAlloc.vertexOffset, 0});
+
+    const auto& modelAlloc = meshRegistry.getMesh(modelMeshIndex);
+
+    // Force the first model to be at the origin
+    {
+        const uint32_t idx = 1;
+        const glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f));
+        transforms.push_back(packTransform(m));
+        draws.push_back({1, idx, modelAlloc.vertexOffset, 0});
+    }
 
     // Draws 1 … MODEL_INSTANCES/2: blue models (opaque, material 1)
-    for (int i = 0; i < MODEL_INSTANCES / 2; ++i) {
+    for (int i = 1; i < MODEL_INSTANCES / 2; ++i) {
+        const uint32_t idx = 1 + i;
         const glm::mat4 m = glm::translate(glm::mat4(1.0f),
                                            glm::vec3(randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN)));
-        drawList.addCommand({ modelMeshIndex, 1, m, DrawFlags::APPLY_DANCE });
+        transforms.push_back(packTransform(m));
+        draws.push_back({1, idx, modelAlloc.vertexOffset, 0});
     }
 
     // Draws MODEL_INSTANCES/2+1 … MODEL_INSTANCES: red models (transparent, material 2)
     for (int i = 0; i < MODEL_INSTANCES / 2; ++i) {
+        const uint32_t idx = 1 + MODEL_INSTANCES / 2 + i;
         const glm::mat4 m = glm::translate(glm::mat4(1.0f),
                                            glm::vec3(randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN)));
-        drawList.addCommand({ modelMeshIndex, 2, m, DrawFlags::APPLY_DANCE });
+        transforms.push_back(packTransform(m));
+        draws.push_back({2, idx, modelAlloc.vertexOffset, 0});
+    }
+
+    for (auto& currentFrame : frames) {
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.vertexBuffer.buffer, primaryMesh.getVertices().data(), primaryMesh.getVertices().size() * sizeof(Mesh::Vertex));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletBuffer.buffer, primaryMesh.getMeshlets().data(), primaryMesh.getMeshlets().size() * sizeof(Mesh::Meshlet));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletVertexBuffer.buffer, primaryMesh.getMeshletVertices().data(), primaryMesh.getMeshletVertices().size() * sizeof(uint32_t));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletTriangleBuffer.buffer, primaryMesh.getMeshletTriangles().data(), primaryMesh.getMeshletTriangles().size() * sizeof(uint8_t));
+
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.transformDataBuffer.buffer, transforms.data(), transforms.size() * sizeof(TransformData));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.drawDataBuffer.buffer, draws.data(), draws.size() * sizeof(DrawData));
     }
 }
 
@@ -1305,15 +1073,6 @@ void VulkanEngine::cleanupSwapChain() {
 
     depthImage.destroy(allocator, device);
 
-    deferredPos.destroy(allocator, device);
-    deferredNorm.destroy(allocator, device);
-    deferredAlbedo.destroy(allocator, device);
-
-    oitBuffer.destroy(allocator);
-    oitNodeBuffer.destroy(allocator);
-    oitHeadImage.destroy(allocator, device);
-    oitOpaqueImage.destroy(allocator, device);
-
     for (const auto imageView : swapChainImageViews) {
         vkDestroyImageView(device, imageView, nullptr);
     }
@@ -1339,8 +1098,6 @@ void VulkanEngine::recreateSwapChain() {
     createSwapChain();
     createImageViews();
     createDepthResources();
-    createDeferredResources();
-    createOITResources();
 
     onFramebufferResize();
 }
@@ -1368,17 +1125,34 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
         return false;
     }
 
-    VkPhysicalDeviceDescriptorIndexingFeatures indexingFeatures{};
-    indexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
-    VkPhysicalDeviceFeatures2 features2{};
-    features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    features2.pNext = &indexingFeatures;
+    VkPhysicalDeviceMeshShaderFeaturesEXT meshShaderFeatures{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
+        .pNext = nullptr,
+    };
+    VkPhysicalDeviceVulkan12Features deviceFeatures12{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &meshShaderFeatures,
+    };
+    VkPhysicalDeviceFeatures2 features2{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+        .pNext = &deviceFeatures12,
+    };
     vkGetPhysicalDeviceFeatures2(device, &features2);
 
-    if (!indexingFeatures.descriptorBindingPartiallyBound ||
-        !indexingFeatures.descriptorBindingSampledImageUpdateAfterBind ||
-        !indexingFeatures.runtimeDescriptorArray) {
+    if (!deviceFeatures12.descriptorBindingPartiallyBound ||
+        !deviceFeatures12.descriptorBindingSampledImageUpdateAfterBind ||
+        !deviceFeatures12.runtimeDescriptorArray) {
         LUCUS_ERROR("Device does not support required descriptor features!");
+        return false;
+    }
+
+    if (!deviceFeatures12.storageBuffer8BitAccess) {
+        LUCUS_ERROR("Device does not support required shader features!");
+        return false;
+    }
+
+    if (!meshShaderFeatures.meshShader || !meshShaderFeatures.taskShader) {
+        LUCUS_ERROR("Device does not support mesh shaders!");
         return false;
     }
 
@@ -1396,8 +1170,8 @@ VulkanEngine::QueueFamilyIndices VulkanEngine::findQueueFamilies(VkPhysicalDevic
 
     int i = 0;
     for (const auto& queueFamily : queueFamilies) {
-        if ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && (queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT) && queueFamily.timestampValidBits > 0) {
-            indices.graphicsAndComputeFamily = i;
+        if ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && queueFamily.timestampValidBits > 0) {
+            indices.graphicsFamily = i;
         }
 
         VkBool32 presentSupport = false;
@@ -1588,55 +1362,8 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) {
     currentFrame.frameIndex * 2);
 
     //***************************************************************************
-    // Compute dance effect
-    if (dancing) {
-        //***************************************************************************
-        // Compute commands
-
-        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout, 0, 1, &currentFrame.computeDescriptorSet, 0, nullptr);
-
-        uint32_t drawCommandCount = drawList.getOpaqueCommands().size() + drawList.getTransparentCommands().size();
-        uint32_t dispatchGroupCount = static_cast<uint32_t>(ceil(static_cast<float>(drawCommandCount) / 256));
-
-        vkCmdDispatch(currentFrame.commandBuffer, dispatchGroupCount, 1, 1);
-
-        //***************************************************************************
-        // Compute-Draw barrier
-        {
-            VkMemoryBarrier2 memoryBarrier{
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
-                .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
-                .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT
-            };
-            VkDependencyInfo depInfo{
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .memoryBarrierCount = 1,
-                .pMemoryBarriers = &memoryBarrier,
-            };
-            vkCmdPipelineBarrier2(currentFrame.commandBuffer, &depInfo);
-        }
-    }
-
-    //***************************************************************************
     // Draw commands
-
-    switch (renderingSystem) {
-    case RenderingSystem::Normal:
-        recordNormalDraw(imageIndex);
-        break;
-    case RenderingSystem::Deferred:
-        recordDeferredDraw(imageIndex);
-        break;
-    case RenderingSystem::Oit:
-        recordOITDraw(imageIndex);
-        break;
-    default:
-        LUCUS_ERROR("Unknown rendering system: {}", static_cast<int>(renderingSystem));
-        break;
-    }
+    recordDraw(imageIndex);
 
     // TODO: Do we need a barrier
     recordUIDraw(imageIndex);
@@ -1673,23 +1400,7 @@ void VulkanEngine::recordCommandBuffer(const uint32_t imageIndex) {
     }
 }
 
-void VulkanEngine::issueDrawGroups(VkCommandBuffer cmd, VkPipelineLayout layout,
-                                   const std::vector<DrawGroup>& groups) {
-    VkBuffer megaVtxBuf = meshRegistry.getMegaVertexBuffer();
-    for (const auto& group : groups) {
-        const auto& alloc = meshRegistry.getMesh(group.meshIndex);
-        VkDeviceSize byteOffset = alloc.vertexOffset * sizeof(Mesh::Vertex);
-        vkCmdBindVertexBuffers(cmd, 0, 1, &megaVtxBuf, &byteOffset);
-        vkCmdPushConstants(cmd, layout,
-                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                           0, sizeof(uint32_t), &group.drawDataOffset);
-        vkCmdDrawIndexed(cmd, alloc.indexCount, group.count, alloc.firstIndex, 0, 0);
-        stats.triangleCount += (alloc.indexCount / 3) * group.count;
-        stats.drawCallCount++;
-    }
-}
-
-void VulkanEngine::recordNormalDraw(const uint32_t imageIndex) {
+void VulkanEngine::recordDraw(const uint32_t imageIndex) {
     const auto& currentFrame = getCurrentFrame();
 
     //***************************************************************************
@@ -1777,578 +1488,69 @@ void VulkanEngine::recordNormalDraw(const uint32_t imageIndex) {
     };
     vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
 
+    //***************************************************************************
+    // Issue draw commands
+
     // Bind the mega index buffer once; vertex buffers are bound per pipeline switch.
     VkBuffer megaIdxBuf = meshRegistry.getMegaIndexBuffer();
     vkCmdBindIndexBuffer(currentFrame.commandBuffer, megaIdxBuf, 0, VK_INDEX_TYPE_UINT32);
+
+    VkBuffer megaVertBuf = meshRegistry.getMegaVertexBuffer();
+    VkDeviceSize offset = 0;
+    vkCmdBindVertexBuffers(currentFrame.commandBuffer, 0, 1, &megaVertBuf, &offset);
 
     vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipeline);
     vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipelineLayout,
                             0, 1, &currentFrame.globalBindlessSet, 0, nullptr);
 
-    issueDrawGroups(currentFrame.commandBuffer, forwardPipelineLayout, currentFrame.opaqueDrawGroups);
-    issueDrawGroups(currentFrame.commandBuffer, forwardPipelineLayout, currentFrame.transparentDrawGroups);
+    uint32_t drawIndex = 0;
+
+    // Plane mesh draw
+    {
+        const auto& alloc = meshRegistry.getMesh(planeMeshIndex);
+
+        vkCmdPushConstants(currentFrame.commandBuffer, forwardPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(uint32_t), &drawIndex);
+        vkCmdDrawIndexed(currentFrame.commandBuffer, alloc.indexCount, 1, alloc.firstIndex, alloc.vertexOffset, 0);
+
+        stats.triangleCount += alloc.indexCount / 3;
+        stats.drawCallCount++;
+        drawIndex++;
+    }
+
+    // Model mesh draw
+    /*{
+        const auto& alloc = meshRegistry.getMesh(modelMeshIndex);
+
+        vkCmdPushConstants(currentFrame.commandBuffer, forwardPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(uint32_t), &drawIndex);
+        vkCmdDrawIndexed(currentFrame.commandBuffer, alloc.indexCount, MODEL_INSTANCES, alloc.firstIndex, alloc.vertexOffset, 0);
+
+        stats.triangleCount += MODEL_INSTANCES * (alloc.indexCount / 3);
+        stats.drawCallCount++;
+        drawIndex += MODEL_INSTANCES;
+    }*/
+
+    vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipeline);
+
+    std::array descriptorSets = {currentFrame.globalBindlessSet, currentFrame.meshDescriptorSet};
+    vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipelineLayout,
+                            0, static_cast<uint32_t>(descriptorSets.size()), descriptorSets.data(), 0, nullptr);
+
+    {
+        const auto& alloc = meshRegistry.getMesh(modelMeshIndex);
+
+        vkCmdPushConstants(currentFrame.commandBuffer, meshPipelineLayout, VK_SHADER_STAGE_MESH_BIT_EXT, 0, sizeof(uint32_t), &drawIndex);
+
+        // This is set in the task shader according to the device's maxPreferredTaskWorkGroupInvocations
+        constexpr uint32_t taskDispatchX = 32;
+        uint32_t xCount = (primaryMesh.getMeshlets().size() + (taskDispatchX - 1)) / taskDispatchX;
+        vkCmdDrawMeshTasksEXT(currentFrame.commandBuffer, xCount, 1, 1);
+
+        stats.triangleCount += alloc.indexCount / 3;
+        stats.drawCallCount++;
+        drawIndex += 1;
+    }
 
     vkCmdEndRendering(currentFrame.commandBuffer);
-}
-
-void VulkanEngine::recordDeferredDraw(uint32_t imageIndex) {
-    auto& currentFrame = getCurrentFrame();
-
-    //***************************************************************************
-    // Geometry buffer image attachment transition
-    {
-        // Transition position image: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-        // Transition normal image:   UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-        // Transition albedo image:   UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-        // Transition depth image:    UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-        std::array<VkImageMemoryBarrier2, 4> imageBarriers = {
-            {
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    .srcAccessMask = VK_ACCESS_2_NONE,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .image = deferredPos.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    .srcAccessMask = VK_ACCESS_2_NONE,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .image = deferredNorm.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    .srcAccessMask = VK_ACCESS_2_NONE,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .image = deferredAlbedo.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    .srcAccessMask = VK_ACCESS_2_NONE,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                    .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .image = depthImage.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
-                }
-            }
-        };
-        VkDependencyInfo depInfo{
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .imageMemoryBarrierCount = static_cast<uint32_t>(imageBarriers.size()),
-            .pImageMemoryBarriers = imageBarriers.data()
-        };
-        vkCmdPipelineBarrier2(currentFrame.commandBuffer, &depInfo);
-    }
-
-    //***************************************************************************
-    // Geometry pass
-    {
-        std::array<VkRenderingAttachmentInfo, 3> colorAttachments = {
-            {
-                {
-                    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-                    .imageView = deferredPos.view,
-                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                    .clearValue = {.color = {{0.0f, 0.0f, 0.0f, 0.0f}}},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-                    .imageView = deferredNorm.view,
-                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                    .clearValue = {.color = {{0.0f, 0.0f, 0.0f, 0.0f}}},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-                    .imageView = deferredAlbedo.view,
-                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                    .clearValue = {.color = {{0.2f, 0.2f, 0.2f, 0.0f}}},
-                },
-            }
-        };
-
-        VkRenderingAttachmentInfo depthAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-            .imageView = depthImage.view,
-            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            // We want to keep the depth after :)
-            // So, don't use VK_ATTACHMENT_STORE_OP_DONT_CARE
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = {.depthStencil = {1.0f, 0}},
-        };
-
-        VkRenderingInfo renderingInfo{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {{0, 0}, swapChainExtent},
-            .layerCount = 1,
-            .colorAttachmentCount = static_cast<uint32_t>(colorAttachments.size()),
-            .pColorAttachments = colorAttachments.data(),
-            .pDepthAttachment = &depthAttachment,
-        };
-        vkCmdBeginRendering(currentFrame.commandBuffer, &renderingInfo);
-
-        VkViewport viewport{
-            .x = 0.0f,
-            .y = 0.0f,
-            .width = static_cast<float>(swapChainExtent.width),
-            .height = static_cast<float>(swapChainExtent.height),
-            .minDepth = 0.0f,
-            .maxDepth = 1.0f
-        };
-        vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
-
-        VkRect2D scissor{
-            .offset = {0, 0},
-            .extent = swapChainExtent
-        };
-        vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
-
-        // Bind the mega index buffer once; vertex buffers are bound per pipeline switch.
-        VkBuffer megaIdxBuf = meshRegistry.getMegaIndexBuffer();
-        vkCmdBindIndexBuffer(currentFrame.commandBuffer, megaIdxBuf, 0, VK_INDEX_TYPE_UINT32);
-
-        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, geometryPipeline);
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, geometryPipelineLayout,
-                                 0, 1, &currentFrame.globalBindlessSet, 0, nullptr);
-        issueDrawGroups(currentFrame.commandBuffer, geometryPipelineLayout, currentFrame.opaqueDrawGroups);
-        issueDrawGroups(currentFrame.commandBuffer, geometryPipelineLayout, currentFrame.transparentDrawGroups);
-
-        vkCmdEndRendering(currentFrame.commandBuffer);
-    }
-
-    //***************************************************************************
-    // Geometry buffer and swapchain image transition
-    {
-        // Transition swapchain image: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-        // Transition position image: COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
-        // Transition normal image:   COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
-        // Transition albedo image:   COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
-        // Transition depth image:    DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
-        std::array<VkImageMemoryBarrier2, 5> imageBarriers = {
-            {
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    .srcAccessMask = VK_ACCESS_2_NONE,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .image = swapChainImages[imageIndex],
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                    .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-                    .image = deferredPos.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                    .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-                    .image = deferredNorm.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                    .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-                    .image = deferredAlbedo.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                    .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                    .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-                    .newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-                    .image = depthImage.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
-                }
-            }
-        };
-        VkDependencyInfo depInfo{
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .imageMemoryBarrierCount = static_cast<uint32_t>(imageBarriers.size()),
-            .pImageMemoryBarriers = imageBarriers.data()
-        };
-        vkCmdPipelineBarrier2(currentFrame.commandBuffer, &depInfo);
-    }
-
-    //***************************************************************************
-    // Lighting pass
-    {
-        VkRenderingAttachmentInfo colorAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = swapChainImageViews[imageIndex],
-            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = {.color = {{0.2f, 0.2f, 0.2f, 1.0f}}},
-        };
-
-        VkRenderingInfo renderingInfo{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {{0, 0}, swapChainExtent},
-            .layerCount = 1,
-            .colorAttachmentCount = 1,
-            .pColorAttachments = &colorAttachment,
-        };
-        vkCmdBeginRendering(currentFrame.commandBuffer, &renderingInfo);
-
-        VkViewport viewport{
-            .x = 0.0f,
-            .y = 0.0f,
-            .width = static_cast<float>(swapChainExtent.width),
-            .height = static_cast<float>(swapChainExtent.height),
-            .minDepth = 0.0f,
-            .maxDepth = 1.0f
-        };
-        vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
-
-        VkRect2D scissor{
-            .offset = {0, 0},
-            .extent = swapChainExtent
-        };
-        vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
-
-        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, lightingPipeline);
-
-        std::array<VkDescriptorSet, 2> sets = {
-            currentFrame.globalDescriptorSet,
-            currentFrame.lightingDescriptorSet,
-        };
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, lightingPipelineLayout, 0, static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
-
-        vkCmdDraw(currentFrame.commandBuffer, 3, 1, 0, 0);
-
-        vkCmdEndRendering(currentFrame.commandBuffer);
-    }
-}
-
-void VulkanEngine::recordOITDraw(uint32_t imageIndex) {
-    const auto& currentFrame = getCurrentFrame();
-
-    //***************************************************************************
-    // Render image attachment transition
-
-    // Transition opaque image: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-    // Transition depth image:  UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-    std::array<VkImageMemoryBarrier2, 2> imageBarriers = {
-        {
-            {
-                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                .pNext = nullptr,
-                .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                .srcAccessMask = VK_ACCESS_2_NONE,
-                .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                .image = oitOpaqueImage.image,
-                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-            },
-            {
-                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                .pNext = nullptr,
-                .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                .srcAccessMask = VK_ACCESS_2_NONE,
-                .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
-                .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                .image = depthImage.image,
-                .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
-            }
-        }
-    };
-    VkDependencyInfo depInfo{
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = static_cast<uint32_t>(imageBarriers.size()),
-        .pImageMemoryBarriers = imageBarriers.data()
-    };
-    vkCmdPipelineBarrier2(currentFrame.commandBuffer, &depInfo);
-
-    //***************************************************************************
-    // Forward opaque pass
-    {
-        VkRenderingAttachmentInfo colorAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = oitOpaqueImage.view,
-            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = {.color = {{0.2f, 0.2f, 0.2f, 1.0f}}},
-        };
-        VkRenderingAttachmentInfo depthAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = depthImage.view,
-            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = {.depthStencil = {1.0f, 0}},
-        };
-        VkRenderingInfo renderingInfo{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {{0, 0}, swapChainExtent},
-            .layerCount = 1,
-            .colorAttachmentCount = 1,
-            .pColorAttachments = &colorAttachment,
-            .pDepthAttachment = &depthAttachment,
-        };
-        vkCmdBeginRendering(currentFrame.commandBuffer, &renderingInfo);
-
-        VkViewport viewport{
-            .x = 0.0f,
-            .y = 0.0f,
-            .width = static_cast<float>(swapChainExtent.width),
-            .height = static_cast<float>(swapChainExtent.height),
-            .minDepth = 0.0f,
-            .maxDepth = 1.0f
-        };
-        vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
-
-        VkRect2D scissor{
-            .offset = {0, 0},
-            .extent = swapChainExtent
-        };
-        vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
-
-        // Bind the mega index buffer once; vertex buffers are bound per-group inside issueDrawGroups.
-        VkBuffer megaIdxBuf = meshRegistry.getMegaIndexBuffer();
-        vkCmdBindIndexBuffer(currentFrame.commandBuffer, megaIdxBuf, 0, VK_INDEX_TYPE_UINT32);
-
-        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipeline);
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipelineLayout,
-                                0, 1, &currentFrame.globalBindlessSet, 0, nullptr);
-        issueDrawGroups(currentFrame.commandBuffer, forwardPipelineLayout, currentFrame.opaqueDrawGroups);
-
-        vkCmdEndRendering(currentFrame.commandBuffer);
-    }
-
-    //***************************************************************************
-    // Prepare OIT buffer and head image
-
-    vkCmdFillBuffer(currentFrame.commandBuffer, oitBuffer.buffer, 0, sizeof(uint32_t), 0);
-
-    VkClearColorValue clearColor{
-        .uint32 = {0xffffffff}
-    };
-    VkImageSubresourceRange subresourceRange{
-        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-        .baseMipLevel = 0,
-        .levelCount = 1,
-        .baseArrayLayer = 0,
-        .layerCount = 1
-    };
-    vkCmdClearColorImage(currentFrame.commandBuffer, oitHeadImage.image, VK_IMAGE_LAYOUT_GENERAL, &clearColor, 1, &subresourceRange);
-
-    //***************************************************************************
-    // Transition depth image
-    {
-        // Transition depth image:  DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> DEPTH_READ_ONLY_OPTIMAL
-        VkImageMemoryBarrier2 imageBarrier {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .pNext = nullptr,
-            .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
-            .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-            .newLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
-            .image = depthImage.image,
-            .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
-        };
-        VkDependencyInfo depInfo{
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .imageMemoryBarrierCount = 1,
-            .pImageMemoryBarriers = &imageBarrier
-        };
-        vkCmdPipelineBarrier2(currentFrame.commandBuffer, &depInfo);
-    }
-
-    //***************************************************************************
-    // Transparent depth pass
-    {
-        VkRenderingAttachmentInfo depthAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = depthImage.view,
-            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
-            .storeOp = VK_ATTACHMENT_STORE_OP_NONE,
-        };
-        VkRenderingInfo renderingInfo{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {{0, 0}, swapChainExtent},
-            .layerCount = 1,
-            .colorAttachmentCount = 0,
-            .pDepthAttachment = &depthAttachment,
-        };
-        vkCmdBeginRendering(currentFrame.commandBuffer, &renderingInfo);
-
-        VkViewport viewport{
-            .x = 0.0f,
-            .y = 0.0f,
-            .width = static_cast<float>(swapChainExtent.width),
-            .height = static_cast<float>(swapChainExtent.height),
-            .minDepth = 0.0f,
-            .maxDepth = 1.0f
-        };
-        vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
-
-        VkRect2D scissor{
-            .offset = {0, 0},
-            .extent = swapChainExtent
-        };
-        vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
-
-        VkBuffer megaIdxBuf = meshRegistry.getMegaIndexBuffer();
-        vkCmdBindIndexBuffer(currentFrame.commandBuffer, megaIdxBuf, 0, VK_INDEX_TYPE_UINT32);
-
-        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, depthPipeline);
-
-        std::array<VkDescriptorSet, 2> sets = {
-            currentFrame.globalBindlessSet,
-            currentFrame.depthDescriptorSet,
-        };
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, depthPipelineLayout, 0, sets.size(), sets.data(), 0, nullptr);
-
-        issueDrawGroups(currentFrame.commandBuffer, depthPipelineLayout, currentFrame.transparentDrawGroups);
-
-        vkCmdEndRendering(currentFrame.commandBuffer);
-    }
-
-    //***************************************************************************
-    // Forward, Depth - Color Pass Barrier
-    {
-        // Transition swapchain image:  UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL
-        // Transition opaque image:     COLOR_ATTACHMENT_OPTIMAL -> VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL
-        std::array<VkImageMemoryBarrier2, 2> imageBarriers = {
-            {
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-                    .srcAccessMask = VK_ACCESS_2_NONE,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                    .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    .image = swapChainImages[imageIndex],
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                },
-                {
-                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .pNext = nullptr,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                    .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-                    .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    .newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-                    .image = oitOpaqueImage.image,
-                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                }
-            }
-        };
-        VkDependencyInfo depInfo{
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .imageMemoryBarrierCount = static_cast<uint32_t>(imageBarriers.size()),
-            .pImageMemoryBarriers = imageBarriers.data()
-        };
-        vkCmdPipelineBarrier2(currentFrame.commandBuffer, &depInfo);
-    }
-
-    //***************************************************************************
-    // Transparent color pass
-    {
-        VkRenderingAttachmentInfo colorAttachment{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = swapChainImageViews[imageIndex],
-            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        };
-        VkRenderingInfo renderingInfo{
-            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {{0, 0}, swapChainExtent},
-            .layerCount = 1,
-            .colorAttachmentCount = 1,
-            .pColorAttachments = &colorAttachment,
-        };
-        vkCmdBeginRendering(currentFrame.commandBuffer, &renderingInfo);
-
-        VkViewport viewport{
-            .x = 0.0f,
-            .y = 0.0f,
-            .width = static_cast<float>(swapChainExtent.width),
-            .height = static_cast<float>(swapChainExtent.height),
-            .minDepth = 0.0f,
-            .maxDepth = 1.0f
-        };
-        vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
-
-        VkRect2D scissor{
-            .offset = {0, 0},
-            .extent = swapChainExtent
-        };
-        vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
-
-        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, colorPipeline);
-        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, colorPipelineLayout, 0, 1, &currentFrame.colorDescriptorSet, 0, nullptr);
-
-        vkCmdDraw(currentFrame.commandBuffer, 3, 1, 0, 0);
-
-        vkCmdEndRendering(currentFrame.commandBuffer);
-    }
 }
 
 void VulkanEngine::recordUIDraw(uint32_t imageIndex) {
@@ -2426,7 +1628,7 @@ void VulkanEngine::fetchRenderTimeResult() {
     }
     if (result == VK_SUCCESS) {
         stats.frameTimeGPU.sample(
-            (timestamps[1] - timestamps[0]) * physicalDeviceProperties.limits.timestampPeriod * NS_TO_MS);
+            (timestamps[1] - timestamps[0]) * physicalDeviceProperties2.properties.limits.timestampPeriod * NS_TO_MS);
     }
     else {
         throw std::runtime_error("Failed to receive query results!");
@@ -2494,23 +1696,12 @@ void VulkanEngine::drawFrame() {
     }
 
     // Write descriptor sets for this frame
-    currentFrame.computeDescriptorSet = currentFrame.descriptorAllocator.allocate(device, computeDescriptorSetLayout);
     currentFrame.globalDescriptorSet = currentFrame.descriptorAllocator.allocate(device, globalDescriptorSetLayout);
     currentFrame.fontDescriptorSet = currentFrame.descriptorAllocator.allocate(
         device, fontRenderer.getDescriptorSetLayout());
-    currentFrame.lightingDescriptorSet = currentFrame.descriptorAllocator.allocate(device, lightingDescriptorSetLayout);
-    currentFrame.depthDescriptorSet = currentFrame.descriptorAllocator.allocate(device, depthDescriptorSetLayout);
-    currentFrame.colorDescriptorSet = currentFrame.descriptorAllocator.allocate(device, colorDescriptorSetLayout);
+    currentFrame.meshDescriptorSet = currentFrame.descriptorAllocator.allocate(device, meshDescriptorSetLayout);
 
     DescriptorWriter writer{};
-
-    writer
-        .writeBuffer(0, currentFrame.computeBuffer, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-        .writeBuffer(1, currentFrame.transformDataBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-        .writeBuffer(2, currentFrame.drawDataBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-        .updateSet(device, currentFrame.computeDescriptorSet);
-
-    writer.clear();
 
     writer
         .writeBuffer(0, currentFrame.globalBuffer, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
@@ -2526,27 +1717,11 @@ void VulkanEngine::drawFrame() {
     writer.clear();
 
     writer
-        .writeImage(0, deferredPos, nearestSampler, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-        .writeImage(1, deferredNorm, nearestSampler, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-        .writeImage(2, deferredAlbedo, nearestSampler, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-        .writeImage(3, depthImage, nearestSampler, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-        .updateSet(device, currentFrame.lightingDescriptorSet);
-
-    writer.clear();
-
-    writer
-        .writeBuffer(0, oitBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-        .writeImage(1, oitHeadImage, nearestSampler, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-        .writeBuffer(2, oitNodeBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-        .updateSet(device, currentFrame.depthDescriptorSet);
-
-    writer.clear();
-
-    writer
-        .writeImage(0, oitHeadImage, nearestSampler, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-        .writeBuffer(1, oitNodeBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-        .writeImage(2, oitOpaqueImage, nearestSampler, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-        .updateSet(device, currentFrame.colorDescriptorSet);
+        .writeBuffer(0, currentFrame.vertexBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+        .writeBuffer(1, currentFrame.meshletBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+        .writeBuffer(2, currentFrame.meshletVertexBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+        .writeBuffer(3, currentFrame.meshletTriangleBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+        .updateSet(device, currentFrame.meshDescriptorSet);
 
     fetchRenderTimeResult();
 
@@ -2560,14 +1735,12 @@ void VulkanEngine::drawFrame() {
     recordCommandBuffer(imageIndex);
 
     fontRenderer.clearText();
-    fontRenderer.addText(fmt::format("Rendering System (dancing): {} ({})", SYSTEM_MAP[(int)renderingSystem], dancing ? "ON" : "OFF"), {0, 16},
+    fontRenderer.addText(fmt::format("GPU time: {:.3g}ms", stats.frameTimeGPU.average()), {0, 16},
                          {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
-    fontRenderer.addText(fmt::format("GPU time: {:.3g}ms", stats.frameTimeGPU.average()), {0, 32},
+    fontRenderer.addText(fmt::format("CPU time: {:.3g}ms", stats.frameTimeCPU.average()), {0, 32},
                          {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
-    fontRenderer.addText(fmt::format("CPU time: {:.3g}ms", stats.frameTimeCPU.average()), {0, 48},
-                         {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
-    fontRenderer.addText(fmt::format("Triangles: {}", stats.triangleCount), {0, 64}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
-    fontRenderer.addText(fmt::format("Draw calls: {}", stats.drawCallCount), {0, 80}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    fontRenderer.addText(fmt::format("Triangles: {}", stats.triangleCount), {0, 48}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    fontRenderer.addText(fmt::format("Draw calls: {}", stats.drawCallCount), {0, 64}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     fontRenderer.uploadText();
 
     updateUniformBuffer();
@@ -2618,12 +1791,6 @@ void VulkanEngine::drawFrame() {
 void VulkanEngine::updateUniformBuffer() {
     auto& currentFrame = getCurrentFrame();
 
-    ComputeBufferObject computeUbo{
-        .time = static_cast<float>(glfwGetTime()),
-        .drawCount = static_cast<uint32_t>(drawList.getOpaqueCommands().size() + drawList.getTransparentCommands().size())
-    };
-    memcpy(currentFrame.computeBuffer.mapped, &computeUbo, sizeof(ComputeBufferObject));
-
     GlobalBufferObject globalUbo{
         .screenProj = glm::ortho(0.0f, static_cast<float>(windowWidth), 0.0f, static_cast<float>(windowHeight)),
         .view = camera->getViewMatrix(),
@@ -2633,23 +1800,6 @@ void VulkanEngine::updateUniformBuffer() {
         .lightColor = glm::vec3(0.5f)
     };
     memcpy(currentFrame.globalBuffer.mapped, &globalUbo, sizeof(globalUbo));
-
-    /* TODO:
-     * This should not be rewritten every frame. Realistically this should
-     * be uploaded on start and then modified by the compute shader. These
-     * buffer should also be device local and not mapped.
-     */
-    const auto opaqueCmd      = drawList.getOpaqueCommands();
-    const auto transparentCmd = drawList.getTransparentCommands();
-
-    auto* transforms = static_cast<TransformData*>(currentFrame.transformDataBuffer.mapped);
-    auto* draws      = static_cast<DrawData*>(currentFrame.drawDataBuffer.mapped);
-
-    currentFrame.opaqueDrawGroups = DrawList::populate(
-        opaqueCmd, meshRegistry, transforms, draws, 0);
-    currentFrame.transparentDrawGroups = DrawList::populate(
-        transparentCmd, meshRegistry, transforms, draws,
-        static_cast<uint32_t>(opaqueCmd.size()));
 }
 
 void VulkanEngine::cleanup() {
@@ -2657,27 +1807,18 @@ void VulkanEngine::cleanup() {
 
     cleanupSwapChain();
 
-    vkDestroyPipeline(device, colorPipeline, nullptr);
-    vkDestroyPipelineLayout(device, colorPipelineLayout, nullptr);
-
-    vkDestroyPipeline(device, depthPipeline, nullptr);
-    vkDestroyPipelineLayout(device, depthPipelineLayout, nullptr);
-
-    vkDestroyPipeline(device, lightingPipeline, nullptr);
-    vkDestroyPipelineLayout(device, lightingPipelineLayout, nullptr);
-
-    vkDestroyPipeline(device, geometryPipeline, nullptr);
-    vkDestroyPipelineLayout(device, geometryPipelineLayout, nullptr);
-
     vkDestroyPipeline(device, forwardPipeline, nullptr);
     vkDestroyPipelineLayout(device, forwardPipelineLayout, nullptr);
 
-    vkDestroyPipeline(device, computePipeline, nullptr);
-    vkDestroyPipelineLayout(device, computePipelineLayout, nullptr);
+    vkDestroyPipeline(device, meshPipeline, nullptr);
+    vkDestroyPipelineLayout(device, meshPipelineLayout, nullptr);
 
     for (auto& frame : frames) {
-        frame.computeBuffer.destroy(allocator);
         frame.globalBuffer.destroy(allocator);
+        frame.vertexBuffer.destroy(allocator);
+        frame.meshletBuffer.destroy(allocator);
+        frame.meshletVertexBuffer.destroy(allocator);
+        frame.meshletTriangleBuffer.destroy(allocator);
         frame.transformDataBuffer.destroy(allocator);
         frame.drawDataBuffer.destroy(allocator);
 
@@ -2692,11 +1833,8 @@ void VulkanEngine::cleanup() {
 
     vkDestroyDescriptorPool(device, descriptorPool, nullptr);
 
-    vkDestroyDescriptorSetLayout(device, colorDescriptorSetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, depthDescriptorSetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, lightingDescriptorSetLayout, nullptr);
     vkDestroyDescriptorSetLayout(device, globalDescriptorSetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, computeDescriptorSetLayout, nullptr);
+    vkDestroyDescriptorSetLayout(device, meshDescriptorSetLayout, nullptr);
 
     // Destroy font renderer (pipeline, atlas, text buffers)
     fontRenderer.destroy();
@@ -2748,24 +1886,6 @@ void VulkanEngine::handleKeyEvent(const int key, const int action) {
         case GLFW_KEY_Q:
         case GLFW_KEY_ESCAPE:
             glfwSetWindowShouldClose(window, GLFW_TRUE);
-            break;
-
-        case GLFW_KEY_1:
-            renderingSystem = RenderingSystem::Normal;
-            LUCUS_INFO("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
-            break;
-        case GLFW_KEY_2:
-            renderingSystem = RenderingSystem::Deferred;
-            LUCUS_INFO("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
-            break;
-        case GLFW_KEY_3:
-            renderingSystem = RenderingSystem::Oit;
-            LUCUS_INFO("Rendering system set to: {}", SYSTEM_MAP[(int)renderingSystem]);
-            break;
-
-        case GLFW_KEY_D:
-            dancing = !dancing;
-            LUCUS_INFO("Dancing set to: {}", dancing ? "ON" : "OFF");
             break;
 
         default: break;
