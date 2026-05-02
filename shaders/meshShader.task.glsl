@@ -83,7 +83,7 @@ void main() {
     uint batchBase    = gl_WorkGroupID.x * TASK_SHADER_DISPATCH_X;
     uint meshletIndex = batchBase + gl_LocalInvocationID.x;
 
-    DrawData draw = draws[pc.drawOffset];
+    DrawData draw = draws[pc.drawOffset + gl_WorkGroupID.y];
     mat4 model     = transformToMat4(transforms[draw.transformIndex]);
     mat4 viewProj = globals.proj * globals.view;
 
@@ -110,13 +110,9 @@ void main() {
 
         // Cone cull (only if passed frustum)
         if (visible) {
-            vec3 worldConeAxis = normalize(mat3(model) * m.coneAxis);
-            vec3 cameraToCenter = worldCenter - globals.camera;
-            float centerDist = length(cameraToCenter);
-
-            // dot(center - camera, axis) >= cutoff * dist + radius
-            if (dot(cameraToCenter, worldConeAxis) >= m.coneCutoff * centerDist + worldRadius) {
-                visible = false;  // Backface culled
+            // if (dot(normalize(cone_apex - camera_position), cone_axis) >= cone_cutoff) reject();
+            if (dot(normalize(worldApex - globals.camera), worldAxis) >= m.coneCutoff) {
+                visible = false;
             }
         }
     }
