@@ -38,7 +38,9 @@ set(SOURCE_FILES main.cpp
         src/rendering/descriptors/DescriptorWriter.h
         src/utils/AveragedValue.h
         src/utils/Logger.cpp
-        src/utils/Logger.h)
+        src/utils/Logger.h
+        src/rendering/ClusterHierarchy.cpp
+        src/rendering/ClusterHierarchy.h)
 
 # Add other dependencies (glfw, glm, etc.)
 add_subdirectory(deps)
@@ -52,6 +54,7 @@ add_custom_command(
 )
 
 include_directories(${Vulkan_INCLUDE_DIRS})
+include_directories("deps/meshoptimizer/demo")
 
 add_executable(${PROJECT_NAME} ${SOURCE_FILES} shaders)
 

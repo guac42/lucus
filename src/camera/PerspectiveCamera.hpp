@@ -13,6 +13,7 @@ public:
 
     void setAspectRatio(float aspectRatio);
 
+    float getVerticalFOV() const;
     void setVerticalFOV(float fovy);
 
     void setNearClipPlane(float near);
@@ -40,6 +41,10 @@ inline PerspectiveCamera::PerspectiveCamera(float aspectRatio, float fovy, float
 inline void PerspectiveCamera::setAspectRatio(const float aspectRatio) {
     _aspectRatio = aspectRatio;
     mUpdateProjectionMatrix();
+}
+
+inline float PerspectiveCamera::getVerticalFOV() const {
+    return _fovy;
 }
 
 inline void PerspectiveCamera::setVerticalFOV(const float fovy) {

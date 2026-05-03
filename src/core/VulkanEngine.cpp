@@ -22,6 +22,7 @@
 #include <stb_image.h>
 
 #include <fmt/base.h>
+#include <spdlog/stopwatch.h>
 
 #include "../camera/ArcBallCamera.h"
 #include "../rendering/PipelineBuilder.h"
@@ -188,8 +189,18 @@ void VulkanEngine::initVulkan() {
     createTextureImages();
     createTextureSampler();
 
-    // Initialize megabuffer system
+    spdlog::stopwatch sw;
     primaryMesh = Mesh::loadGltf(MODEL_PATH);
+    LUCUS_INFO("Loaded mesh in {:.6}s ({} verts, {} tris)", sw, primaryMesh.getVertices().size(), primaryMesh.getIndices().size()/3);
+
+    // sw.reset();
+    // primaryMesh.buildMeshlets();
+    // LUCUS_INFO("\tBuilt meshlets in {:.6}s", sw);
+
+    sw.reset();
+    clusterHierarchy = ClusterHierarchy::fromMesh(primaryMesh);
+    LUCUS_INFO("\tBuilt cluster hierarchy in {:.6}s", sw);
+
     // primaryMesh = Mesh::trefoil();
     const Mesh planeMesh = Mesh::plane();
 
@@ -481,13 +492,20 @@ void VulkanEngine::createLogicalDevice() {
         .bufferDeviceAddress = VK_TRUE,
     };
 
+    VkPhysicalDeviceVulkan11Features deviceFeatures11{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+        .pNext = &deviceFeatures12,
+        .storageBuffer16BitAccess = VK_TRUE,
+    };
+
     VkPhysicalDeviceFeatures deviceFeatures{
         .samplerAnisotropy = VK_TRUE,
+        .shaderInt16 = VK_TRUE,
     };
 
     VkPhysicalDeviceFeatures2 deviceFeatures2{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .pNext = &deviceFeatures12,
+        .pNext = &deviceFeatures11,
         .features = deviceFeatures,
     };
 
@@ -628,7 +646,7 @@ void VulkanEngine::createDescriptorSetLayout() {
         throw std::runtime_error("failed to create descriptor set layout!");
     }
 
-    std::array<VkDescriptorSetLayoutBinding, 4> meshLayoutBindings{{
+    std::array<VkDescriptorSetLayoutBinding, 5> meshLayoutBindings{{
         { // Vertices
             .binding = 0,
            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -656,6 +674,13 @@ void VulkanEngine::createDescriptorSetLayout() {
            .descriptorCount = 1,
            .stageFlags = VK_SHADER_STAGE_MESH_BIT_EXT,
            .pImmutableSamplers = nullptr
+        },
+        { // Groups
+            .binding = 4,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags = VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT,
+            .pImmutableSamplers = nullptr
         }
     }};
 
@@ -731,6 +756,7 @@ void VulkanEngine::createPipelines() {
         };
 
         auto builder = pipelineBuilder
+            .setCullMode(VK_CULL_MODE_NONE)
             .enableDepthTest(true)
             .addColorAttachment(swapChainImageFormat)
             .setDepthAttachment(depthFormat)
@@ -849,14 +875,17 @@ void VulkanEngine::createUniformBuffers() {
         VkDeviceSize vertexBufferSize = primaryMesh.getVertices().size() * sizeof(Mesh::Vertex);
         frame.vertexBuffer = VulkanBuffer::createGpuBuffer(allocator, vertexBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
 
-        VkDeviceSize meshletBufferSize = primaryMesh.getMeshlets().size() * sizeof(Mesh::Meshlet);
+        VkDeviceSize meshletBufferSize = clusterHierarchy.getClusters().size() * sizeof(ClusterHierarchy::GpuCluster);
         frame.meshletBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
 
-        VkDeviceSize meshletVertexBufferSize = primaryMesh.getMeshletVertices().size() * sizeof(uint32_t);
+        VkDeviceSize meshletVertexBufferSize = clusterHierarchy.getMeshletVertices().size() * sizeof(uint32_t);
         frame.meshletVertexBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletVertexBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
 
-        VkDeviceSize meshletTriangleBufferSize = primaryMesh.getMeshletTriangles().size() * sizeof(uint8_t);
+        VkDeviceSize meshletTriangleBufferSize = clusterHierarchy.getMeshletTriangles().size() * sizeof(uint8_t);
         frame.meshletTriangleBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletTriangleBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
+
+        VkDeviceSize meshletGroupBufferSize = clusterHierarchy.getGroups().size() * sizeof(ClusterHierarchy::GpuGroup);
+        frame.meshletGroupBuffer = VulkanBuffer::createGpuBuffer(allocator, meshletGroupBufferSize, VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT);
 
         // Create per-frame TransformData and DrawData storage buffers
         constexpr uint32_t MAX_DRAWS = MODEL_INSTANCES + 10;
@@ -934,44 +963,34 @@ void VulkanEngine::populateUniformBuffers() {
     transforms.push_back(packTransform(planeMat));
     draws.push_back({0, 0, planeAlloc.vertexOffset, 0});
 
-    const auto& modelAlloc = meshRegistry.getMesh(modelMeshIndex);
-
-    // Force the first model to be at the origin
-    {
-        const uint32_t idx = 1;
-        const glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f));
-        transforms.push_back(packTransform(m));
-        // TODO: This is incredibly broken, don't pass the meshlet count this way
-        draws.push_back({1, idx, modelAlloc.vertexOffset, static_cast<uint32_t>(primaryMesh.getMeshlets().size())});
-    }
-
-    // Draws 1 … MODEL_INSTANCES/2: blue models (opaque, material 1)
-    for (int i = 1; i < MODEL_INSTANCES / 2; ++i) {
+    // Draws 1 … MODEL_INSTANCES/2: blue models
+    for (int i = 0; i < MODEL_INSTANCES / 2; ++i) {
         const uint32_t idx = 1 + i;
-        const glm::mat4 m = glm::translate(glm::mat4(1.0f),
+        const glm::mat4 m = glm::translate(glm::rotate(glm::mat4(1.0f), randFloat(0, 2*3.14), glm::vec3(0.0f, 1.0f, 0.0f)),
                                            glm::vec3(randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN)));
         transforms.push_back(packTransform(m));
-        draws.push_back({1, idx, modelAlloc.vertexOffset, 0});
+        draws.push_back({1, idx, 0, static_cast<uint32_t>(clusterHierarchy.getClusters().size())});
     }
 
-    // Draws MODEL_INSTANCES/2+1 … MODEL_INSTANCES: red models (transparent, material 2)
+    // Draws MODEL_INSTANCES/2+1 … MODEL_INSTANCES: red models
     for (int i = 0; i < MODEL_INSTANCES / 2; ++i) {
         const uint32_t idx = 1 + MODEL_INSTANCES / 2 + i;
-        const glm::mat4 m = glm::translate(glm::mat4(1.0f),
+        const glm::mat4 m = glm::translate(glm::rotate(glm::mat4(1.0f), randFloat(0, 2*3.14), glm::vec3(0.0f, 1.0f, 0.0f)),
                                            glm::vec3(randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN),
                                                      randFloat(-HALF_SPAN, HALF_SPAN)));
         transforms.push_back(packTransform(m));
-        draws.push_back({2, idx, modelAlloc.vertexOffset, 0});
+        draws.push_back({2, idx, 0, static_cast<uint32_t>(clusterHierarchy.getClusters().size())});
     }
 
     for (auto& currentFrame : frames) {
         VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.vertexBuffer.buffer, primaryMesh.getVertices().data(), primaryMesh.getVertices().size() * sizeof(Mesh::Vertex));
-        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletBuffer.buffer, primaryMesh.getMeshlets().data(), primaryMesh.getMeshlets().size() * sizeof(Mesh::Meshlet));
-        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletVertexBuffer.buffer, primaryMesh.getMeshletVertices().data(), primaryMesh.getMeshletVertices().size() * sizeof(uint32_t));
-        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletTriangleBuffer.buffer, primaryMesh.getMeshletTriangles().data(), primaryMesh.getMeshletTriangles().size() * sizeof(uint8_t));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletBuffer.buffer, clusterHierarchy.getClusters().data(), clusterHierarchy.getClusters().size() * sizeof(ClusterHierarchy::GpuCluster));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletVertexBuffer.buffer, clusterHierarchy.getMeshletVertices().data(), clusterHierarchy.getMeshletVertices().size() * sizeof(uint32_t));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletTriangleBuffer.buffer, clusterHierarchy.getMeshletTriangles().data(), clusterHierarchy.getMeshletTriangles().size() * sizeof(uint8_t));
+        VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.meshletGroupBuffer.buffer, clusterHierarchy.getGroups().data(), clusterHierarchy.getGroups().size() * sizeof(ClusterHierarchy::GpuGroup));
 
         VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.transformDataBuffer.buffer, transforms.data(), transforms.size() * sizeof(TransformData));
         VulkanBuffer::uploadToBuffer(allocator, device, commandPool, graphicsQueue, currentFrame.drawDataBuffer.buffer, draws.data(), draws.size() * sizeof(DrawData));
@@ -1135,9 +1154,13 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         .pNext = &meshShaderFeatures,
     };
+    VkPhysicalDeviceVulkan11Features deviceFeatures11{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+        .pNext = &deviceFeatures12,
+    };
     VkPhysicalDeviceFeatures2 features2{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .pNext = &deviceFeatures12,
+        .pNext = &deviceFeatures11,
     };
     vkGetPhysicalDeviceFeatures2(device, &features2);
 
@@ -1148,7 +1171,10 @@ bool VulkanEngine::isDeviceSuitable(VkPhysicalDevice device) const {
         return false;
     }
 
-    if (!deviceFeatures12.storageBuffer8BitAccess || !deviceFeatures12.shaderInt8) {
+    if (!deviceFeatures12.storageBuffer8BitAccess ||
+        !deviceFeatures11.storageBuffer16BitAccess ||
+        !deviceFeatures12.shaderInt8 ||
+        !features2.features.shaderInt16) {
         LUCUS_ERROR("Device does not support required shader features!");
         return false;
     }
@@ -1544,7 +1570,7 @@ void VulkanEngine::recordDraw(const uint32_t imageIndex) {
 
         // This is set in the task shader according to the device's maxPreferredTaskWorkGroupInvocations
         constexpr uint32_t taskDispatchX = 32;
-        uint32_t xCount = (primaryMesh.getMeshlets().size() + (taskDispatchX - 1)) / taskDispatchX;
+        uint32_t xCount = (clusterHierarchy.getClusters().size() + (taskDispatchX - 1)) / taskDispatchX;
         vkCmdDrawMeshTasksEXT(currentFrame.commandBuffer, xCount, MODEL_INSTANCES, 1);
 
         stats.triangleCount += MODEL_INSTANCES * (alloc.indexCount / 3);
@@ -1723,6 +1749,7 @@ void VulkanEngine::drawFrame() {
         .writeBuffer(1, currentFrame.meshletBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
         .writeBuffer(2, currentFrame.meshletVertexBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
         .writeBuffer(3, currentFrame.meshletTriangleBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+        .writeBuffer(4, currentFrame.meshletGroupBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
         .updateSet(device, currentFrame.meshDescriptorSet);
 
     fetchRenderTimeResult();
@@ -1798,6 +1825,7 @@ void VulkanEngine::updateUniformBuffer() {
         .view = camera->getViewMatrix(),
         .proj = camera->getProjectionMatrix(),
         .camera = camera->getPosition(),
+        .camCotFov = 1.f / tanf(camera->getVerticalFOV() * glm::pi<float>() / 180.f * 0.5f) * static_cast<float>(windowHeight),
         .lightDir = glm::vec3(-1.0f),
         .lightColor = glm::vec3(0.5f)
     };
@@ -1821,6 +1849,7 @@ void VulkanEngine::cleanup() {
         frame.meshletBuffer.destroy(allocator);
         frame.meshletVertexBuffer.destroy(allocator);
         frame.meshletTriangleBuffer.destroy(allocator);
+        frame.meshletGroupBuffer.destroy(allocator);
         frame.transformDataBuffer.destroy(allocator);
         frame.drawDataBuffer.destroy(allocator);
 

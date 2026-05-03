@@ -2,6 +2,7 @@
 #extension GL_EXT_mesh_shader : require
 #extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 
 #include "include/global_set.glsl"
 #include "include/bindless_structs.glsl"
@@ -12,6 +13,9 @@ const uint TASK_SHADER_DISPATCH_X = 32;
 
 layout(local_size_x = TASK_SHADER_DISPATCH_X) in;
 
+// TODO: Pass this as a uniform
+const float PIXEL_ERROR_THRESHOLD = 0.8f;
+
 struct MeshletPayload {
     uint drawIndex;
     uint meshletBaseIndex;
@@ -20,23 +24,35 @@ struct MeshletPayload {
 };
 
 struct Meshlet {
+    uint vertexOffset;
+    uint triangleOffset;
+    uint8_t vertexCount;
+    uint8_t triangleCount;
+
+    int16_t refined;
+    uint _pad0;
+
     vec4 boundingSphere;
+
+    vec3 coneAxis;
+    uint group;
 
     vec3 coneApex;
     float coneCutoff;
+};
 
-    vec3 coneAxis;
-    float _pad0;
-
-    uint vertexOffset;
-    uint triangleOffset;
-    uint vertexCount;
-    uint triangleCount;
+struct Group {
+    vec4 boundingSphere;
+    float simplifiedError;
+    int depth;
+    uint _pad0;
+    uint _pad1;
 };
 
 taskPayloadSharedEXT MeshletPayload payload;
 
-layout(set = 1, binding = 1) readonly buffer MeshletBuffer  { Meshlet  meshlets[]; };
+layout(set = 1, binding = 1) readonly buffer MeshletBuffer { Meshlet  meshlets[]; };
+layout(set = 1, binding = 4) readonly buffer GroupBuffer   { Group groups[]; };
 
 // --- Frustum cull: true if sphere is inside all 6 planes ---
 // planes should be in the same space as the sphere center (world space here)
@@ -78,13 +94,20 @@ void extractFrustumPlanes(mat4 vp, out vec4 planes[6]) {
     planes[i] /= length(planes[i].xyz);
 }
 
+const float cameraNear = 0.01;
+
+float projectError(vec3 center, float radius, float error) {
+    float d = max(cameraNear, length(center - globals.camera) - radius);
+    return error / d * (globals.camCotFov * 0.5);
+}
+
 void main() {
     uint8_t localID      = uint8_t(gl_LocalInvocationID.x);
     uint batchBase    = gl_WorkGroupID.x * TASK_SHADER_DISPATCH_X;
     uint meshletIndex = batchBase + gl_LocalInvocationID.x;
 
     DrawData draw = draws[pc.drawOffset + gl_WorkGroupID.y];
-    mat4 model     = transformToMat4(transforms[draw.transformIndex]);
+    mat4 model    = transformToMat4(transforms[draw.transformIndex]);
     mat4 viewProj = globals.proj * globals.view;
 
     vec4 frustumPlanes[6];
@@ -101,18 +124,36 @@ void main() {
         float worldRadius = m.boundingSphere.w * length(vec3(model[0])); // uniform scale only
         vec4 worldBounds = vec4(worldCenter, worldRadius);
 
-        // Transform cone to world space
-        vec3 worldApex = vec3(model * vec4(m.coneApex, 1.0));
-        vec3 worldAxis = normalize(mat3(model) * m.coneAxis);
+        Group group = groups[m.group];
+        vec3 groupCenter = vec3(model * vec4(group.boundingSphere.xyz, 1.0));
+        float groupRadius = group.boundingSphere.w * length(vec3(model[0])); // uniform scale only
 
-        // Frustum cull
-        visible = frustumCull(worldBounds, frustumPlanes);
+        bool lodSelect = projectError(groupCenter, groupRadius, group.simplifiedError) > PIXEL_ERROR_THRESHOLD;
 
-        // Cone cull (only if passed frustum)
-        if (visible) {
-            // if (dot(normalize(cone_apex - camera_position), cone_axis) >= cone_cutoff) reject();
-            if (dot(normalize(worldApex - globals.camera), worldAxis) >= m.coneCutoff) {
-                visible = false;
+        if (m.refined >= 0) {
+            // Check that the finer group it came from is too detailed to use
+            // (i.e. the refined group's error exceeds threshold — we are the right level)
+            vec3  refinedCenter = vec3(model * vec4(groups[m.refined].boundingSphere.xyz, 1.0));
+            float refinedRadius = groups[m.refined].boundingSphere.w * length(vec3(model[0]));
+            float refinedScreen = projectError(refinedCenter, refinedRadius, groups[m.refined].simplifiedError);
+            lodSelect = lodSelect && (refinedScreen <= PIXEL_ERROR_THRESHOLD);
+        }
+
+        // --- Spatial culling (only bother if LOD selected) ---
+        if (lodSelect) {
+            // Frustum cull
+            visible = frustumCull(worldBounds, frustumPlanes);
+
+            // Cone cull (only if passed frustum)
+            if (visible) {
+                // Transform cone to world space
+                vec3 worldApex = vec3(model * vec4(m.coneApex, 1.0));
+                vec3 worldAxis = normalize(mat3(model) * m.coneAxis);
+
+                // if (dot(normalize(cone_apex - camera_position), cone_axis) >= cone_cutoff) reject();
+                if (dot(normalize(worldApex - globals.camera), worldAxis) >= m.coneCutoff) {
+                    visible = false;
+                }
             }
         }
     }

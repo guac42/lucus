@@ -1,6 +1,7 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 
 #include "include/global_set.glsl"
 #include "include/bindless_structs.glsl"
@@ -24,18 +25,29 @@ struct Vertex {
 };
 
 struct Meshlet {
+    uint vertexOffset;
+    uint triangleOffset;
+    uint8_t vertexCount;
+    uint8_t triangleCount;
+
+    int16_t refined;
+    uint _pad0;
+
     vec4 boundingSphere;
+
+    vec3 coneAxis;
+    uint group;
 
     vec3 coneApex;
     float coneCutoff;
+};
 
-    vec3 coneAxis;
-    float _pad0;
-
-    uint vertexOffset;
-    uint triangleOffset;
-    uint vertexCount;
-    uint triangleCount;
+struct Group {
+    vec4 boundingSphere;
+    float simplifiedError;
+    int depth;
+    uint _pad0;
+    uint _pad1;
 };
 
 struct MeshletPayload {
@@ -46,10 +58,11 @@ struct MeshletPayload {
 };
 taskPayloadSharedEXT MeshletPayload payload;
 
-layout(set = 1, binding = 0) readonly buffer VertexBuffer   { Vertex   vertices[];        };
+layout(set = 1, binding = 0) readonly buffer VertexBuffer   { Vertex   vertices[];         };
 layout(set = 1, binding = 1) readonly buffer MeshletBuffer  { Meshlet  meshlets[];         };
 layout(set = 1, binding = 2) readonly buffer MeshletVerts   { uint     meshletVertices[];  };
 layout(set = 1, binding = 3) readonly buffer MeshletTris    { uint8_t  meshletTriangles[]; };
+layout(set = 1, binding = 4) readonly buffer GroupBuffer    { Group    groups[];           };
 
 // ---- Per-vertex outputs ----
 layout(location = 0) out vec3 outPos[];

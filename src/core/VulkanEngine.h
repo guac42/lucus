@@ -19,6 +19,7 @@
 #include "../rendering/VulkanBuffer.h"
 #include "../rendering/VulkanImage.h"
 #include "../rendering/FontRenderer.h"
+#include "../rendering/ClusterHierarchy.h"
 #include "../utils/AveragedValue.h"
 
 constexpr uint32_t WIDTH = 800;
@@ -35,6 +36,7 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::mat4 view;
     alignas(16) glm::mat4 proj;
     alignas(16) glm::vec3 camera;
+                float camCotFov;
 
     // Light Properties - Per shader? global?
     alignas(16) glm::vec3 lightDir;
@@ -75,6 +77,7 @@ private:
         AllocatedBuffer meshletBuffer;
         AllocatedBuffer meshletVertexBuffer;
         AllocatedBuffer meshletTriangleBuffer;
+        AllocatedBuffer meshletGroupBuffer;
 
         VkDescriptorSet globalDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
@@ -314,6 +317,7 @@ private:
     // Scene Members
 
     Mesh primaryMesh;
+    ClusterHierarchy clusterHierarchy;
 
     //***************************************************************************
     // Camera Members

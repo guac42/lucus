@@ -16,9 +16,9 @@ class Mesh {
 public:
     struct Vertex {
         alignas(16) glm::vec3 pos{};
-                    float texCoordX{};
+        float texCoordX{};
         alignas(16) glm::vec3 normal{};
-                    float texCoordY{};
+        float texCoordY{};
 
         Vertex(glm::vec3 pos, glm::vec3 normal, glm::vec2 texCoord);
         Vertex(glm::vec3 pos, glm::vec3 normal);
@@ -32,6 +32,10 @@ public:
     };
 
     struct Meshlet {
+        // Best for NVIDIA hardware
+        static constexpr size_t MAX_VERTICES = 64;
+        static constexpr size_t MAX_TRIANGLES = 126;
+
         glm::vec4 boundingSphere;
 
         glm::vec3 coneApex;
@@ -54,6 +58,8 @@ public:
 
     static Mesh loadGltf(const std::filesystem::path& modelPath);
 
+    void buildMeshlets();
+
     [[nodiscard]] const std::vector<Vertex>& getVertices() const;
 
     [[nodiscard]] const std::vector<uint32_t>& getIndices() const;
@@ -71,9 +77,19 @@ private:
     std::vector<Meshlet> meshlets;
 
     glm::vec4 boundingSphere;
+
+    static void buildMeshlets(
+        const std::vector<Vertex>& vertices,
+        const std::vector<uint32_t>& indices,
+        std::vector<uint32_t>& meshletVertices,
+        std::vector<uint8_t>& meshletTriangles,
+        std::vector<Meshlet>& meshlets
+    );
+
+    static glm::vec4 getBoundingSphere(const std::vector<Vertex>& vertices);
 };
 
-template<>
+template <>
 struct std::hash<Mesh::Vertex> {
     std::size_t operator()(const Mesh::Vertex& vertex) const noexcept;
 };
