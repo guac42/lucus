@@ -13,9 +13,6 @@ const uint TASK_SHADER_DISPATCH_X = 32;
 
 layout(local_size_x = TASK_SHADER_DISPATCH_X) in;
 
-// TODO: Pass this as a uniform
-const float PIXEL_ERROR_THRESHOLD = 0.8f;
-
 struct MeshletPayload {
     uint drawIndex;
     uint meshletBaseIndex;
@@ -54,8 +51,13 @@ taskPayloadSharedEXT MeshletPayload payload;
 layout(set = 1, binding = 1) readonly buffer MeshletBuffer { Meshlet  meshlets[]; };
 layout(set = 1, binding = 4) readonly buffer GroupBuffer   { Group groups[]; };
 
+layout(set = 1, binding = 5) uniform MeshletUniforms {
+    uint debugMode; // 0 - None, 1 - meshlets, 2 - LOD
+    float pixelErrorThreshold;
+} uniforms;
+
 // --- Frustum cull: true if sphere is inside all 6 planes ---
-// planes should be in the same space as the sphere center (world space here)
+// planes should be in the same space as the sphere center (world space)
 bool frustumCull(vec4 sphere, vec4 planes[6]) {
     for (int i = 0; i < 6; i++) {
         float dist = dot(planes[i].xyz, sphere.xyz) + planes[i].w;
@@ -91,7 +93,7 @@ void extractFrustumPlanes(mat4 vp, out vec4 planes[6]) {
 
     // Normalize plane normals
     for (int i = 0; i < 6; i++)
-    planes[i] /= length(planes[i].xyz);
+        planes[i] /= length(planes[i].xyz);
 }
 
 const float cameraNear = 0.01;
@@ -128,15 +130,17 @@ void main() {
         vec3 groupCenter = vec3(model * vec4(group.boundingSphere.xyz, 1.0));
         float groupRadius = group.boundingSphere.w * length(vec3(model[0])); // uniform scale only
 
-        bool lodSelect = projectError(groupCenter, groupRadius, group.simplifiedError) > PIXEL_ERROR_THRESHOLD;
+        // TODO: I think we need to scale error from object space into world space (like the radius)
+        bool lodSelect = projectError(groupCenter, groupRadius, group.simplifiedError) > uniforms.pixelErrorThreshold;
 
         if (m.refined >= 0) {
             // Check that the finer group it came from is too detailed to use
             // (i.e. the refined group's error exceeds threshold — we are the right level)
             vec3  refinedCenter = vec3(model * vec4(groups[m.refined].boundingSphere.xyz, 1.0));
             float refinedRadius = groups[m.refined].boundingSphere.w * length(vec3(model[0]));
+            // TODO: I think we need to scale error from object space into world space (like the radius)
             float refinedScreen = projectError(refinedCenter, refinedRadius, groups[m.refined].simplifiedError);
-            lodSelect = lodSelect && (refinedScreen <= PIXEL_ERROR_THRESHOLD);
+            lodSelect = lodSelect && (refinedScreen <= uniforms.pixelErrorThreshold);
         }
 
         // --- Spatial culling (only bother if LOD selected) ---

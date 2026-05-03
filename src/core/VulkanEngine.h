@@ -43,6 +43,33 @@ struct alignas(64) GlobalBufferObject {
     alignas(16) glm::vec3 lightColor;
 };
 
+class MeshletDebugMode {
+public:
+    enum Value : uint32_t {
+        None = 0,
+        Meshlets = 1,
+        LOD = 2
+    };
+
+    MeshletDebugMode() = default;
+    constexpr MeshletDebugMode(Value mode) : value(mode) { }
+
+    explicit constexpr operator Value() const { return value; }
+    explicit constexpr operator bool() const { return value != None; };
+
+    constexpr const char* name() const { return MeshletDebugModeNames[value]; }
+
+private:
+    static constexpr const char* MeshletDebugModeNames[] = {"None", "Meshlets", "LOD"};
+
+    Value value;
+};
+
+struct alignas(64) MeshletUniformObject {
+    MeshletDebugMode debugMode;
+    float pixelErrorThreshold;
+};
+
 
 class VulkanEngine {
 public:
@@ -78,6 +105,7 @@ private:
         AllocatedBuffer meshletVertexBuffer;
         AllocatedBuffer meshletTriangleBuffer;
         AllocatedBuffer meshletGroupBuffer;
+        AllocatedBuffer meshletUniformBuffer;
 
         VkDescriptorSet globalDescriptorSet;
         VkDescriptorSet fontDescriptorSet;
@@ -318,6 +346,9 @@ private:
 
     Mesh primaryMesh;
     ClusterHierarchy clusterHierarchy;
+
+    MeshletDebugMode debugMode = MeshletDebugMode::None;
+    float pixelErrorThreshold = 1.f;
 
     //***************************************************************************
     // Camera Members

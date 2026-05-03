@@ -8,6 +8,9 @@
 ClusterHierarchy ClusterHierarchy::fromMesh(const Mesh& mesh) {
     ClusterHierarchy hierarchy;
 
+    const float nrm_weight = 0.5f;
+    const float attr_weights[3] = {nrm_weight, nrm_weight, nrm_weight};
+
     const clodMesh meshDetails{
         .indices = mesh.getIndices().data(),
         .index_count = mesh.getIndices().size(),
@@ -17,13 +20,15 @@ ClusterHierarchy ClusterHierarchy::fromMesh(const Mesh& mesh) {
         .vertex_positions = reinterpret_cast<const float*>(mesh.getVertices().data()),
         .vertex_positions_stride = sizeof(Mesh::Vertex),
 
-        .vertex_attributes = nullptr, // TODO: Try adding attributes
-        .vertex_attributes_stride = 0,
+        .vertex_attributes = reinterpret_cast<const float*>(&mesh.getVertices().data()[0].normal),
+        .vertex_attributes_stride = sizeof(Mesh::Vertex),
 
         .vertex_lock = nullptr,
 
-        .attribute_weights = nullptr,
-        .attribute_count = 0,
+        .attribute_weights = attr_weights,
+        .attribute_count = 3,
+
+
 
         .attribute_protect_mask = 0,
     };

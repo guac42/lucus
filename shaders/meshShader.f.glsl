@@ -7,13 +7,16 @@
 
 // #define DEBUG
 
+layout(set = 1, binding = 5) uniform MeshletUniforms {
+    uint debugMode; // 0 - None, 1 - meshlets, 2 - LOD
+    float pixelErrorThreshold;
+} uniforms;
+
 layout(location = 0) in vec3 fragPos;
 layout(location = 1) in vec3 fragNormal;
 layout(location = 2) in vec2 fragTexCoord;
 layout(location = 3) perprimitiveEXT flat in uint matIndex;
-#ifdef DEBUG
-layout(location = 4) in vec3 fragColor;
-#endif
+layout(location = 4) flat in vec3 fragColor;
 
 layout(location = 0) out vec4 outColor;
 
@@ -23,6 +26,9 @@ void main() {
     vec3 albedo = mat.phongDiffuse.rgb;
     if ((mat.materialFlags & HAS_ALBEDO_TEXTURE) != 0) {
         albedo = texture(materialTextures[nonuniformEXT(mat.albedoTextureIndex)], fragTexCoord).rgb;
+    }
+    if (uniforms.debugMode != 0) {
+        albedo = fragColor;
     }
 
     vec3 normal = fragNormal;
@@ -44,10 +50,5 @@ void main() {
     vec3 diffuse  = globals.lightColor * diff * albedo;
     vec3 specular = globals.lightColor * spec * mat.phongSpecular.rgb;
 
-
-#ifdef DEBUG
-    outColor = vec4(fragColor, 1.0);
-#else
     outColor = vec4(ambient + diffuse + specular, 1.0);
-#endif
 }
