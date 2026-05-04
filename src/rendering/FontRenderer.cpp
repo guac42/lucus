@@ -49,7 +49,7 @@ void FontRenderer::init(const InitInfo& info) {
     textureSampler = info.textureSampler;
 
     // Allocate initial text geometry buffers
-    constexpr size_t INITIAL_TEXT_BUFFER_SIZE = 128;
+    constexpr size_t INITIAL_TEXT_BUFFER_SIZE = 256;
     textVertexBufferCapacity = INITIAL_TEXT_BUFFER_SIZE * 4;
     textIndexBufferCapacity  = INITIAL_TEXT_BUFFER_SIZE * 6;
 

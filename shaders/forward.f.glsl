@@ -27,7 +27,7 @@ void main() {
     }
 
     vec3 N = normalize(normal);
-    vec3 V = normalize(globals.camera - fragPos);
+    vec3 V = normalize(pc.viewPos - fragPos);
     vec3 L = normalize(-globals.lightDir);
 
     float diff = max(dot(N, L), 0.0);

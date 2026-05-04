@@ -25,5 +25,5 @@ void main() {
 
     matIndex = draw.materialIndex;
 
-    gl_Position = globals.proj * globals.view * model * vec4(inPosition.xyz, 1.0);
+    gl_Position = pc.viewProj * model * vec4(inPosition.xyz, 1.0);
 }

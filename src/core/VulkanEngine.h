@@ -21,6 +21,7 @@
 #include "../rendering/FontRenderer.h"
 #include "../rendering/ClusterHierarchy.h"
 #include "../utils/AveragedValue.h"
+#include "spdlog/fmt/bundled/base.h"
 
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
@@ -52,7 +53,7 @@ public:
     };
 
     MeshletDebugMode() = default;
-    constexpr MeshletDebugMode(Value mode) : value(mode) { }
+    constexpr MeshletDebugMode(const Value mode) : value(mode) { }
 
     explicit constexpr operator Value() const { return value; }
     explicit constexpr operator bool() const { return value != None; };
@@ -65,11 +66,41 @@ private:
     Value value;
 };
 
+class ViewMode {
+public:
+    enum Value : uint32_t {
+        Normal = 0,
+        FrozenDebug = 1,
+        FrozenPrimary = 2,
+    };
+
+    ViewMode() = default;
+    constexpr ViewMode(const Value mode) : value(mode) { }
+
+    explicit constexpr operator Value() const { return value; }
+    explicit constexpr operator bool() const { return value != Normal; }
+
+    constexpr bool operator==(Value value) const { return this->value == value; }
+
+    constexpr const char* name() const { return ViewModeNames[value]; }
+
+private:
+    static constexpr const char* ViewModeNames[] = {"Normal", "Frozen Debug (Primary)", "Frozen Primary (Debug)"};
+
+    Value value;
+};
+
 struct alignas(64) MeshletUniformObject {
     MeshletDebugMode debugMode;
     float pixelErrorThreshold;
 };
 
+
+struct alignas(16) PushConstants {
+    glm::mat4 viewProj;
+    glm::vec3 viewPos;
+    uint32_t drawIndex;
+};
 
 class VulkanEngine {
 public:
@@ -349,11 +380,16 @@ private:
 
     MeshletDebugMode debugMode = MeshletDebugMode::None;
     float pixelErrorThreshold = 1.f;
+    ViewMode viewMode = ViewMode::Normal;
 
     //***************************************************************************
     // Camera Members
 
     PerspectiveCamera* camera;
+
+    glm::mat4 frozenView;
+    glm::mat4 frozenProjection;
+    glm::vec3 frozenCameraPosition;
 
     static constexpr float MOUSE_SENSITIVITY = 0.005f;
     static constexpr float ZOOM_SENSITIVITY = 1.0f;

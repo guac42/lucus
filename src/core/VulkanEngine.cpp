@@ -731,7 +731,7 @@ void VulkanEngine::createPipelines() {
         const VkPushConstantRange drawIndexPush{
             .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
             .offset = 0,
-            .size = sizeof(uint32_t),
+            .size = sizeof(PushConstants),
         };
 
         auto builder = pipelineBuilder
@@ -757,9 +757,9 @@ void VulkanEngine::createPipelines() {
         ShaderModule fragModule = ShaderModule::fromFile("shaders/meshShader.f.spv", device);
 
         const VkPushConstantRange drawIndexPush{
-            .stageFlags = VK_SHADER_STAGE_TASK_BIT_EXT,
+            .stageFlags = VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT,
             .offset = 0,
-            .size = sizeof(uint32_t),
+            .size = sizeof(PushConstants),
         };
 
         auto builder = pipelineBuilder
@@ -1539,18 +1539,30 @@ void VulkanEngine::recordDraw(const uint32_t imageIndex) {
     vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipelineLayout,
                             0, 1, &currentFrame.globalBindlessSet, 0, nullptr);
 
-    uint32_t drawIndex = 0;
+    PushConstants pc{
+        .drawIndex = 0
+    };
+
+    if (viewMode != ViewMode::FrozenPrimary) {
+        // The primary draw uses the active camera
+        pc.viewProj = camera->getProjectionMatrix() * camera->getViewMatrix();
+        pc.viewPos = camera->getPosition();
+    } else {
+        // The primary draw uses the frozen camera
+        pc.viewProj = frozenProjection * frozenView;
+        pc.viewPos = frozenCameraPosition;
+    }
 
     // Plane mesh draw
     {
         const auto& alloc = meshRegistry.getMesh(planeMeshIndex);
 
-        vkCmdPushConstants(currentFrame.commandBuffer, forwardPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(uint32_t), &drawIndex);
+        vkCmdPushConstants(currentFrame.commandBuffer, forwardPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants), &pc);
         vkCmdDrawIndexed(currentFrame.commandBuffer, alloc.indexCount, 1, alloc.firstIndex, alloc.vertexOffset, 0);
 
         stats.triangleCount += alloc.indexCount / 3;
         stats.drawCallCount++;
-        drawIndex++;
+        pc.drawIndex++;
     }
 
     // Model mesh draw
@@ -1574,7 +1586,7 @@ void VulkanEngine::recordDraw(const uint32_t imageIndex) {
     {
         const auto& alloc = meshRegistry.getMesh(modelMeshIndex);
 
-        vkCmdPushConstants(currentFrame.commandBuffer, meshPipelineLayout, VK_SHADER_STAGE_TASK_BIT_EXT, 0, sizeof(uint32_t), &drawIndex);
+        vkCmdPushConstants(currentFrame.commandBuffer, meshPipelineLayout, VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants), &pc);
 
         // This is set in the task shader according to the device's maxPreferredTaskWorkGroupInvocations
         constexpr uint32_t taskDispatchX = 32;
@@ -1583,7 +1595,114 @@ void VulkanEngine::recordDraw(const uint32_t imageIndex) {
 
         stats.triangleCount += MODEL_INSTANCES * (alloc.indexCount / 3);
         stats.drawCallCount++;
-        drawIndex += MODEL_INSTANCES;
+        pc.drawIndex += MODEL_INSTANCES;
+    }
+
+    if (viewMode) {
+        if (viewMode == ViewMode::FrozenDebug) {
+            // The secondary draw uses the frozen camera
+            pc.viewProj = frozenProjection * frozenView;
+            pc.viewPos = frozenCameraPosition;
+        } else { // viewMode == ViewMode::FrozenPrimary
+            // The secondary draw uses the active camera
+            pc.viewProj = camera->getProjectionMatrix() * camera->getViewMatrix();
+            pc.viewPos = camera->getPosition();
+        }
+
+        VkClearRect clearRect = {
+            .rect = {
+                .offset = {
+                    static_cast<int32_t>((swapChainExtent.width << 1) / 3),
+                    0
+                },
+                .extent = {
+                    swapChainExtent.width / 3,
+                    swapChainExtent.height / 3
+                }
+            },
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        };
+        std::array clears = {
+            clearRect,
+            clearRect
+        };
+        std::array<VkClearAttachment, 2> attachments = {
+            {
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .colorAttachment = 0,
+                    .clearValue = {
+                        .color = {0.2f, 0.2f, 0.2f, 1.0f}
+                    }
+                },
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+                    .clearValue = {
+                        .depthStencil = {1.0f, 0}
+                    }
+                }
+            }
+        };
+        vkCmdClearAttachments(currentFrame.commandBuffer, attachments.size(), attachments.data(), clears.size(), clears.data());
+
+        VkViewport viewport{
+            .x = static_cast<float>((swapChainExtent.width << 1) / 3),
+            .y = 0.0f,
+            .width = static_cast<float>(swapChainExtent.width / 3),
+            .height = static_cast<float>(swapChainExtent.height / 3),
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f
+        };
+        vkCmdSetViewport(currentFrame.commandBuffer, 0, 1, &viewport);
+
+        VkRect2D scissor{
+            .offset = {
+                static_cast<int32_t>((swapChainExtent.width << 1) / 3),
+                0
+            },
+            .extent = {
+                swapChainExtent.width / 3,
+                swapChainExtent.height / 3
+            }
+        };
+        vkCmdSetScissor(currentFrame.commandBuffer, 0, 1, &scissor);
+
+        // Reset draw index
+        pc.drawIndex = 1;
+
+        {
+            const auto& alloc = meshRegistry.getMesh(modelMeshIndex);
+
+            vkCmdPushConstants(currentFrame.commandBuffer, meshPipelineLayout, VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants), &pc);
+
+            // This is set in the task shader according to the device's maxPreferredTaskWorkGroupInvocations
+            constexpr uint32_t taskDispatchX = 32;
+            uint32_t xCount = (clusterHierarchy.getClusters().size() + (taskDispatchX - 1)) / taskDispatchX;
+            vkCmdDrawMeshTasksEXT(currentFrame.commandBuffer, xCount, MODEL_INSTANCES, 1);
+
+            stats.triangleCount += MODEL_INSTANCES * (alloc.indexCount / 3);
+            stats.drawCallCount++;
+            pc.drawIndex += MODEL_INSTANCES;
+        }
+
+        vkCmdBindPipeline(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipeline);
+        vkCmdBindDescriptorSets(currentFrame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, forwardPipelineLayout,
+                                0, 1, &currentFrame.globalBindlessSet, 0, nullptr);
+
+        // Reset draw index
+        pc.drawIndex = 0;
+
+        {
+            const auto& alloc = meshRegistry.getMesh(planeMeshIndex);
+
+            vkCmdPushConstants(currentFrame.commandBuffer, forwardPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants), &pc);
+            vkCmdDrawIndexed(currentFrame.commandBuffer, alloc.indexCount, 1, alloc.firstIndex, alloc.vertexOffset, 0);
+
+            stats.triangleCount += alloc.indexCount / 3;
+            stats.drawCallCount++;
+            pc.drawIndex++;
+        }
     }
 
     vkCmdEndRendering(currentFrame.commandBuffer);
@@ -1773,12 +1892,13 @@ void VulkanEngine::drawFrame() {
     recordCommandBuffer(imageIndex);
 
     fontRenderer.clearText();
-    fontRenderer.addText(fmt::format("GPU time: {:.3g}ms", stats.frameTimeGPU.average()), {0, 16},
+    fontRenderer.addText(fmt::format("GPU time: {:.3f}ms", stats.frameTimeGPU.average()), {0, 16},
                          {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
-    fontRenderer.addText(fmt::format("CPU time: {:.3g}ms", stats.frameTimeCPU.average()), {0, 32},
+    fontRenderer.addText(fmt::format("CPU time: {:.3f}ms", stats.frameTimeCPU.average()), {0, 32},
                          {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     fontRenderer.addText(fmt::format("Triangles: {}", stats.triangleCount), {0, 48}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     fontRenderer.addText(fmt::format("Draw calls: {}", stats.drawCallCount), {0, 64}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
+    fontRenderer.addText(fmt::format("View mode: {}", viewMode.name()), {0, windowHeight-32}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     fontRenderer.addText(fmt::format("Debug mode: {}", debugMode.name()), {0, windowHeight-16}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     fontRenderer.addText(fmt::format("Pixel error threshold: {:.1f}", pixelErrorThreshold), {0, windowHeight}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.5f);
     fontRenderer.uploadText();
@@ -1833,13 +1953,22 @@ void VulkanEngine::updateUniformBuffer() {
 
     GlobalBufferObject globalUbo{
         .screenProj = glm::ortho(0.0f, static_cast<float>(windowWidth), 0.0f, static_cast<float>(windowHeight)),
-        .view = camera->getViewMatrix(),
-        .proj = camera->getProjectionMatrix(),
-        .camera = camera->getPosition(),
         .camCotFov = 1.f / tanf(camera->getVerticalFOV() * glm::pi<float>() / 180.f * 0.5f) * static_cast<float>(windowHeight),
         .lightDir = glm::vec3(-1.0f),
         .lightColor = glm::vec3(0.5f)
     };
+    if (viewMode != ViewMode::Normal) {
+        // If we are in a debug mode, use the frozen values
+        globalUbo.view = frozenView;
+        globalUbo.proj = frozenProjection;
+        globalUbo.camera = frozenCameraPosition;
+    } else {
+        // If we are in normal mode, use the camera's current values
+        globalUbo.view = camera->getViewMatrix();
+        globalUbo.proj = camera->getProjectionMatrix();
+        globalUbo.camera = camera->getPosition();
+    }
+
     memcpy(currentFrame.globalBuffer.mapped, &globalUbo, sizeof(GlobalBufferObject));
 
     MeshletUniformObject meshletUniforms{
@@ -1955,6 +2084,28 @@ void VulkanEngine::handleKeyEvent(const int key, const int action) {
             break;
         case GLFW_KEY_M:
             pixelErrorThreshold += 0.2f;
+            break;
+
+        case GLFW_KEY_F1:
+            viewMode = ViewMode::Normal;
+            break;
+        case GLFW_KEY_F2:
+            if (viewMode == ViewMode::Normal) {
+                // Set the frozen values because we are freezing
+                frozenProjection = camera->getProjectionMatrix();
+                frozenView = camera->getViewMatrix();
+                frozenCameraPosition = camera->getPosition();
+            }
+            viewMode = ViewMode::FrozenDebug;
+            break;
+        case GLFW_KEY_F3:
+            if (viewMode == ViewMode::Normal) {
+                // Set the frozen values because we are freezing
+                frozenProjection = camera->getProjectionMatrix();
+                frozenView = camera->getViewMatrix();
+                frozenCameraPosition = camera->getPosition();
+            }
+            viewMode = ViewMode::FrozenPrimary;
             break;
 
         default: break;

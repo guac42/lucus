@@ -3,7 +3,6 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 
-#include "include/global_set.glsl"
 #include "include/bindless_structs.glsl"
 #include "include/bindless_set.glsl"
 
@@ -120,7 +119,7 @@ void main()
     for (uint i = gl_LocalInvocationIndex; i < m.vertexCount; i += gl_WorkGroupSize.x) {
         uint index = meshletVertices[m.vertexOffset + i];
         Vertex v = vertices[index];
-        gl_MeshVerticesEXT[i].gl_Position = globals.proj * globals.view * model * vec4(v.position, 1.0);
+        gl_MeshVerticesEXT[i].gl_Position = pc.viewProj * model * vec4(v.position, 1.0);
         outPos[i] = vec3(model * vec4(v.position, 1.0));
         outNormal[i] = normalMat * v.normal;
         outUV[i]     = vec2(v.uvX, v.uvY);

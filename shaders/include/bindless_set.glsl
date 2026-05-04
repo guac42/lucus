@@ -25,6 +25,8 @@ layout(set = 0, binding = 4) uniform sampler2D materialTextures[];
 
 // push constant: one uint per draw
 layout(push_constant) uniform PushConstants {
+    mat4 viewProj;
+    vec3 viewPos;
     uint drawOffset;
 } pc;
 
