@@ -1,80 +1,66 @@
-# A3 - The big one
+# Final Project - Holy Meshlets
+
+![bunny lods](BunnyLods.png "Bunny LODs")
+
+## Author
+- **Name:** Brian Luzar
+- **Github:** [Github](https://github.com/guac42)
+- **Email:** brianluzar05@gmail.com, brian_luzar@mines.edu
 
 ## Notes
-- All parts use a bindless descriptor set approach with dynamic rendering
-- Some of the parts were tested on a warm GPU while others were tested on a cold GPU. I forgot to keep this consistent :/
-- The intance count is hard coded :( at line 35 in src/core/VulkanEngine.h (default 1,000)
-- The trefoils are split 50/50 between the two materials
+- Running this project requires support for:
+  - The `VK_EXT_mesh_shader` extension with task and mesh shaders
+  - 16-bit integers in shader code
+  - 8-bit integers in shader code
+  - 16-bit storage buffer access in shader code
+  - 8-bit storage buffer access in shader code
+  - and some other descriptor features (all enabled features can be found in `src/core/VulkanEngine.cpp:452` `void createLogicalDevice()`)
+- Running the project in debug mode outputs some useful hardware information.
+- Performance details
+  - This scene drawn with vertex shaders and instancing on my machine ran at 13.5ms a frame
+  - Using mesh shaders with meshlet and cone culling the scene ran at 10.0ms a frame
+  - Using task and mesh shaders with the above and dynamic-continuous LOD the scene ran at 0.7ms a frame (that's a ~20x speedup!)
+- The number of triangles in the top-left corner notes the number of triangles when all objects are at the highest detail LOD
+- The number of draw calls in the top-left corner notes the number of `vkCmdDraw*` calls
+- Rather than using discrete LODs, meshlets are grouped and simplified to build a meshlet hierarchy. This means that LOD
+level is not constant across a mesh and can vary to meet the required pixel error threshold. This can be seen using the `3` debug mode.
+- This project implements frustum culling on a meshlet level. This means that rather than "not drawing" objects that are entirely outside the camera's frustum,
+their meshlets are culled individually. This is technically not the most efficient way to do this. Ideally, we would do preliminary culling
+in a compute shader and then dispatch mesh tasks using indirect dispatch from the compute shader, which then perform the meshlet culling.
+- Because mesh shaders output raw primitives, we have to do backface culling ourselves. This comes in the form of [cluster cone culling](https://zeux.io/2023/04/28/triangle-backface-culling/).
+- This project uses dynamic rendering rather than traditional vulkan render passes
+
+## Build Instructions
+- The project folder includes most dependencies, except for glfw3, glm, and the Vulkan SDK.
+- To build the project open the project folder in CLion and run the `Lucus` target.
+- Or...
+
+Build the project with CMake:
+```bash
+cmake -DCMAKE_BUILD_TYPE=Debug -G Ninja -S . -B ./cmake-build-debug
+cmake --build ./cmake-build-debug --target Lucus -j 18
+```
+Then, run the project:
+```bash
+./cmake-build-debug/Lucus
+```
 
 ## Usage Instructions
 - Click and drag to rotate the camera.
 - Use the mouse wheel to zoom in and out.
-- Use `1` through `3` to switch drawing methods
-- Press `d` to toggle the dancing effect
+- Use `1` through `3` to toggle debug modes
+  1. `1` - Normal drawing (no debug)
+  2. `2` - Meshlet drawing, gives each meshlet with in a mesh a unique color
+  3. `3` - LOD drawing, colors the meshlets based on their LOD level (purple shades having the highest detail and red shades having the lowest detail)
+- View modes use `F1` through `F3` to toggle. Primary window is the whole window, secondary window is the PIP window.
+  1. `F1`
+     - Primary window: Normal
+     - Secondary window: Nothing (not visible)
+  2. `F2`
+      - Primary window: Secondary view of the culled scene (using the culling camera's view)
+      - Secondary window: Frozen culling camera's view
+  3. `F3`
+      - Primary window: Frozen culling camera's view
+      - Secondary window: Secondary view of the culled scene (using the culling camera's view)
+- Use `n` and `m` to decrease and increase the pixel error respectively.
 - Press `Esc` or `q` to exit the application.
-
-## Part 1
-### Stats
-**Instances:** 12,000
-
-**GPU time (stable):** 13.8ms
-
-**CPU time (stable):** 15.5ms
-
-**Triangles per frame:** 98,304,002
-
-**Triangles per second:** $98{,}304{,}002\text{tris} / 0.0155\text{s} = 6{,}342{,}193{,}667\frac{\text{tris}}{\text{s}}$
-
-## Part 2A
-### Stats
-**Instances:** 12,000
-
-**GPU time (stable):** 17.4ms
-
-**CPU time (stable):** 18.6ms
-
-**Triangles per frame:** 98,304,002
-
-**Triangles per second:** $98{,}304{,}002\text{tris} / 0.0186\text{s} = 5{,}285{,}161{,}397\frac{\text{tris}}{\text{s}}$
-
-**How does this value compare to Part I?  Why?**
-
-This value is noticeably lower than Part I. I'm honestly thrown off by this and spent a lot of time trying to figure out why. I have a few ideas: 
-1. The cost of doing Blinn-Phong shading in forward shading is around the same as the overhead of reading and writing from the geometry buffers.
-2. Perhaps I haven't set up some parts of the pipelines properly (color attachments, memory barriers, etc.), and am I missing out on some driver optimizations.
-3. The bindless approach could be the bottleneck, with high instance counts. I haven't tested this yet, but it's next on my list. Each instance does have its own 4x3 transform matrix. Bindless also involves buffer indexing in both the vertex and fragment shaders of the geometry pipeline.
-
-## Part 2B
-Uses an opaque pass with forward shading and two OIT passes (depth and color) for transparent objects. The OIT depth pass performs a depth test using the opaque depth output from the forward pass. Everything else follows traditional OIT techniques. The OIT max fragments are set to 20.
-
-### Stats
-**Instances:** 10,000
-
-**GPU time (stable):** 14.7ms
-
-**CPU time (stable):** 16.5ms
-
-**Triangles per frame:** 81,920,002
-
-**Triangles per second:** $81{,}920{,}002\text{tris} / 0.0165\text{s} = 4{,}964{,}848{,}606\frac{\text{tris}}{\text{s}}$
-
-**How does this value compare to Part I & Part II.A?  Why?**
-
-This value is lower than Part I and Part II.A, which is expected. This is because this is a 3-pass method, performing forward shading on the opaque pass. The OIT depth pass also involves atomic swap operations which can be expensive. The OIT color pass does fragment sorting, which can be very expensive if the frame is full of layered transparent objects. This part could possibly be improved with deferred shading for the opaque pass. The 3 passes currently implemented run one after another, but with deferred shading the deferred lighting pass and OIT depth pass could be performed at the same time.
-
-## Part 3
-Measurements taken with OIT on and the dancing effect on.
-
-**Instances:** 9,000
-
-**GPU time (stable):** 15.1ms
-
-**CPU time (stable):** 18.6ms
-
-**Triangles per frame:** 73,728,002
-
-**Triangles per second:** $73{,}728{,}002\text{tris} / 0.0186\text{s} = 3{,}963{,}871{,}075\frac{\text{tris}}{\text{s}}$
-
-**How does this value compare to Part I and Part II?  Why?**
-
-This value is lower than Part I and Part II, because there is another compute pass before the draw passes to update the instance transforms. This compute pass must finish completely before any draw passes can begin, therefore adding direct overhead to the frame time.
